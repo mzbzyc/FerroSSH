@@ -1,0 +1,50 @@
+# cargo-deny 配置：依赖许可证白名单、来源限制、重复版本与安全公告检查。
+# 本地运行：bash scripts/deny.sh；CI 见 .github/workflows/ci.yml 的 deny job。
+
+[graph]
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "x86_64-pc-windows-gnu",
+]
+
+[advisories]
+version = 2
+yanked = "deny"
+# keyring 在 Linux 上的 secret-service 传递依赖（zbus_names / zvariant / zvariant_derive）
+# 仅影响 Linux 钥匙串后端，暂无上游修复版本，暂不阻断（与 cargo audit 的 3 条 unmaintained 对应）。
+ignore = [
+  "RUSTSEC-2026-0370",
+  "RUSTSEC-2026-0371",
+  "RUSTSEC-2026-0372",
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+  "MPL-2.0",
+  "CDLA-Permissive-2.0",
+  "OpenSSL",
+  "BSL-1.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# workspace 内部的 path 依赖（ssh-core）没有版本号，属于正常写法
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

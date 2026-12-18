@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (ssh-core / ssh-cli)
+        run: cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings
+
+      # 集成测试在进程内起 russh 服务端（含进程内 ssh-agent），不依赖外部 sshd
+      - name: Test ssh-core
+        run: cargo test -p ssh-core
+
+      - name: Check CLI
+        run: cargo check -p ssh-cli
+
+      # Tauri 后端在 Linux 上还需要 webkit2gtk 等系统库，只在 Windows 上检查
+      - name: Check desktop backend
+        if: matrix.os == 'windows-latest'
+        run: cargo check -p ferrossh-desktop
+
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - run: npm ci
+      - run: npm run build
+
+  audit:
+    name: Security audit (cargo audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # 直接装预编译的 cargo-audit，比 cargo install 快很多
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      # 发现 RUSTSEC 漏洞（vulnerability）时以非零退出码失败；
+      # unmaintained / unsound 等 warning 会打印出来但不阻断构建
+      - name: cargo audit
+        run: cargo audit
+
+  deny:
+    name: Dependency policy (cargo deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      # 许可证白名单、来源限制、禁止通配版本、重复版本提示与安全公告（见根目录 deny.toml）
+      - name: cargo deny check
+        run: cargo deny check

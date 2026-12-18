@@ -1,0 +1,16 @@
+[package]
+name = "ssh-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "ferrossh-cli"
+path = "src/main.rs"
+
+[dependencies]
+ssh-core = { path = "../ssh-core" }
+tokio = { workspace = true }
+clap = { workspace = true }
+crossterm = { workspace = true }
