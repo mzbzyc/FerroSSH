@@ -30,6 +30,8 @@ $env:Path = "D:\rust\cargo\bin;D:\tools\mingw64\bin;" + $env:Path
 ```
 
 > `russh` 已从默认的 `aws-lc-rs` 切换到 `ring` 加密后端，所以只需要 gcc，不需要 cmake / NASM / MSVC。
+>
+> Linux 构建还需安装 `pkg-config` 与 `libdbus-1-dev`（`keyring` 的 secret-service 后端依赖）。
 
 ### 1. CLI（需要 Rust 1.89+）
 
