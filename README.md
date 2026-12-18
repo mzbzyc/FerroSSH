@@ -1,5 +1,7 @@
 # FerroSSH
 
+> 下载安装包与便携版：[GitHub Releases](https://github.com/mzbzyc/FerroSSH/releases)
+
 用 Rust 写的 SSH 客户端（M0–M11：核心能力 + 认证增强 + 保存会话与 MobaXterm 导入 + 单实例 / 会话编辑导出 / 重启恢复 / SFTP 文件管理 + 终端目录跟随 / SFTP 双击交互 + 主题设置 / SFTP 效率增强 / 侧栏分组拖拽与颜色标签 / 双击直连 / 命令行参数 + 文件化配置 / 命令面板与快捷键 / 标签页与终端增强 / 主题、工作区与登录任务 / 通知中心 / 侧栏可拖动分隔线 + 安装包 / 便携版）。
 
 > 项目原名 `rustssh`，现已更名为 **FerroSSH**：桌面端可执行文件为 `ferrossh-desktop.exe`，CLI 为 `ferrossh-cli`，配置目录为 `~/.ferrossh`（环境变量 `FERROSSH_HOME`，便携目录 `ferrossh-data`），钥匙串服务名为 `FerroSSH`。按「不迁移旧数据」策略，旧版 `~/.rustssh` 与旧钥匙串条目不会被读取（可自行删除）。包含：
