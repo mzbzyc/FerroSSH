@@ -15,6 +15,7 @@
 - `deny.toml`：`cargo-deny` 依赖策略（许可证白名单、来源限制、重复版本、安全公告）
 - `docs/mvp-plan.md`：MVP 模块拆解、依赖清单、Tauri IPC 设计、里程碑、测试矩阵
 - `docs/dev-review.md`：开发评审与优化建议（代码问题 D1–D14、界面/交互建议 U1–U31、功能路线与排期）
+- `README.en.md`：英文版 README（与中文版同步维护）
 
 ## 快速开始
 
@@ -44,7 +45,7 @@ $env:Path = "D:\rust\cargo\bin;D:\tools\mingw64\bin;" + $env:Path
 git clone https://github.com/mzbzyc/FerroSSH.git
 cd FerroSSH
 
-cargo test                # ssh-core：40 条单测（config 6 + known_hosts 3 + jump 5 + profiles 6 + import 4 + export 2 + sftp 2 + appconfig 12）+ 9 条端到端集成测试
+cargo test                # ssh-core：41 条单测（config 6 + known_hosts 4 + jump 5 + profiles 6 + import 4 + export 2 + sftp 2 + appconfig 12）+ 9 条端到端集成测试
 
 cargo run -p ssh-cli -- list
 cargo run -p ssh-cli -- exec <alias-or-host> -- "uname -a"
@@ -500,9 +501,10 @@ bash scripts/audit.sh          # 等价于 cargo audit --db D:/rust/advisory-db 
 ## 验证状态
 
 - ✅ 前端：`npm install` + `npm run build`（tsc + vite）已在本机通过（82 个模块）；`npm test`（vitest）72 条单元测试全绿（cwd 8 + fuzzy 4 + keybindings 12 + settings 13 + colors 2 + appModel 15 + sftpSort 4 + transferQueue 6 + uploadTree 4 + downloadTree 4）
-- ⏳ 待验证（本机无 Rust 工具链）：SFTP 取消 / 限速相关改动 —— `ssh-core/src/sftp.rs` 的 `TransferControl` / `Throttle` / `download_with_control` / `upload_with_control` 及新增单测 `transfer_control_tracks_cancel_flag`，`lib.rs` 的 `sftp_cancel` 命令与 `sftp_upload` / `sftp_download` 新增可选参数 `transfer_id` / `rate_limit`，以及 `local_delete` / `local_mkdir` / `local_reveal`；需在有 cargo 的环境运行 `cargo test -p ssh-core && cargo clippy --all-targets -- -D warnings && cargo fmt --all -- --check && cargo check -p ferrossh-desktop`
+- ✅ Rust 全量验证（临时安装 Rust 1.100.1 GNU 工具链与 MinGW-w64 gcc 16.2.0 后执行）：`cargo test -p ssh-core` 41 条单测 + 9 条端到端集成测试全绿（含新增 `transfer_control_tracks_cancel_flag`）；`cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings` 通过；`cargo fmt --all -- --check` 通过；`cargo check -p ferrossh-desktop` 与 release 构建通过
+- ✅ 本轮重新打包（`npm run tauri build`，`x86_64-pc-windows-gnu`）：`target/release/ferrossh-desktop.exe`（34 MB）、NSIS `FerroSSH_0.1.0_x64-setup.exe`（6.58 MiB）、MSI `FerroSSH_0.1.0_x64_en-US.msi`（9.98 MiB）、便携 zip `dist-portable/FerroSSH-0.1.0-windows-x64-portable.zip`（9.7 MB）
 - ✅ 图标：`node scripts/gen-icons.mjs` 已生成并检查
-- ✅ `ssh-core`：`cargo test` 通过 —— 39 条单测（config 6 + known_hosts 3 + jump 5，含「跳板机加密私钥回退 ssh-agent」+ profiles 6 + MobaXterm 导入 4 + 导出 2 + SFTP 错误映射 1 + appconfig 12：JSONC 注释 / 尾逗号 / 未闭合、默认文件生成、保存保留未知字段、损坏回退、旧 localStorage 迁移、快捷键校验、tasks 读写、主题导入去重删除、工作区往返、配置签名变化）+ 9 条端到端集成测试（`crates/ssh-core/tests/e2e.rs`，进程内起 russh 服务端，覆盖 TOFU 未知/信任/匹配/篡改拒绝、错误密码拒绝、exec、交互式 Shell、本地转发 `-L`、SOCKS5 动态转发 `-D`、经跳板机连接并记录两跳指纹、加密私钥（缺口令 / 错口令 / 正确口令）与公钥认证、进程内 ssh-agent（Windows 命名管道 / Unix socket）认证、空 agent 与不可达 agent 的报错）
+- ✅ `ssh-core`：`cargo test` 通过 —— 41 条单测（config 6 + known_hosts 4 + jump 5，含「跳板机加密私钥回退 ssh-agent」+ profiles 6 + MobaXterm 导入 4 + 导出 2 + SFTP 错误映射与传输控制 2 + appconfig 12：JSONC 注释 / 尾逗号 / 未闭合、默认文件生成、保存保留未知字段、损坏回退、旧 localStorage 迁移、快捷键校验、tasks 读写、主题导入去重删除、工作区往返、配置签名变化）+ 9 条端到端集成测试（`crates/ssh-core/tests/e2e.rs`，进程内起 russh 服务端，覆盖 TOFU 未知/信任/匹配/篡改拒绝、错误密码拒绝、exec、交互式 Shell、本地转发 `-L`、SOCKS5 动态转发 `-D`、经跳板机连接并记录两跳指纹、加密私钥（缺口令 / 错口令 / 正确口令）与公钥认证、进程内 ssh-agent（Windows 命名管道 / Unix socket）认证、空 agent 与不可达 agent 的报错）
 - ✅ 格式与静态检查：`cargo fmt --all -- --check` 通过；`cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings` 通过
 - ✅ 依赖审计：`cargo audit`（0.23.0，advisory-db 本地镜像）扫描 608 个依赖 —— 0 漏洞、6 条 `unmaintained` 警告（3 条公告 RUSTSEC-2026-0370/0371/0372，涉及 Linux `secret-service` 传递依赖 `zbus_names` / `zvariant` / `zvariant_derive` 的 4.x 与 5.x 两个版本，Windows / macOS 构建不会编译它们）；CI 工作流已写入 `.github/workflows/ci.yml`（未在 GitHub 上实际跑过）
 - ✅ `ssh-cli`：`cargo build -p ssh-cli` 通过；加密私钥口令询问流程用管道输入验证（2 次错误口令提示 `failed to decrypt private key`，第 3 次正确后继续连接）

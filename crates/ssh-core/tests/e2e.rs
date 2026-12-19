@@ -294,7 +294,7 @@ async fn tofu_flow_accepts_known_host_and_rejects_mismatch() {
     // 4. 指纹被篡改：必须拒绝（防中间人）
     let bad = KnownHosts::load(temp_path("tofu-bad"));
     bad.record("127.0.0.1", port, "SHA256:WRONG").unwrap();
-    let err = SshSession::connect(&opts(port, "secret", HostKeyPolicy::Strict(bad)))
+    let err = SshSession::connect(&opts(port, "secret", HostKeyPolicy::Strict(bad.clone())))
         .await
         .err()
         .expect("指纹不一致应返回 HostKeyMismatch");

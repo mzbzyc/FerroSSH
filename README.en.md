@@ -44,7 +44,7 @@ $env:Path = "D:\rust\cargo\bin;D:\tools\mingw64\bin;" + $env:Path
 git clone https://github.com/mzbzyc/FerroSSH.git
 cd FerroSSH
 
-cargo test                # ssh-core: 40 unit tests + 9 end-to-end integration tests
+cargo test                # ssh-core: 41 unit tests (config 6 + known_hosts 4 + jump 5 + profiles 6 + import 4 + export 2 + sftp 2 + appconfig 12) + 9 end-to-end integration tests
 
 cargo run -p ssh-cli -- list
 cargo run -p ssh-cli -- exec <alias-or-host> -- "uname -a"
@@ -497,9 +497,10 @@ Dependency policy check: `bash scripts/deny.sh` (equivalent to `cargo deny check
 ## Verification Status
 
 - ✅ Frontend: `npm install` + `npm run build` (tsc + vite) pass locally (82 modules); `npm test` (vitest) 72 unit tests pass (cwd 8 + fuzzy 4 + keybindings 12 + settings 13 + colors 2 + appModel 15 + sftpSort 4 + transferQueue 6 + uploadTree 4 + downloadTree 4).
-- ⏳ Pending verification (no Rust toolchain in the current environment): SFTP cancel / rate limit changes — `TransferControl` / `Throttle` / `download_with_control` / `upload_with_control` and the new unit test `transfer_control_tracks_cancel_flag` in `ssh-core/src/sftp.rs`, the `sftp_cancel` command and optional `transfer_id` / `rate_limit` parameters of `sftp_upload` / `sftp_download` in `lib.rs`, plus `local_delete` / `local_mkdir` / `local_reveal`. Run `cargo test -p ssh-core && cargo clippy --all-targets -- -D warnings && cargo fmt --all -- --check && cargo check -p ferrossh-desktop` on a machine with cargo.
+- ✅ Full Rust verification (with a temporary Rust 1.100.1 GNU toolchain and MinGW-w64 gcc 16.2.0 installed): `cargo test -p ssh-core` passes 41 unit tests + 9 end-to-end integration tests (including the new `transfer_control_tracks_cancel_flag`); `cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings` passes; `cargo fmt --all -- --check` passes; `cargo check -p ferrossh-desktop` and the release build pass.
+- ✅ Rebuilt packages (`npm run tauri build`, `x86_64-pc-windows-gnu`): `target/release/ferrossh-desktop.exe` (34 MB), NSIS `FerroSSH_0.1.0_x64-setup.exe` (6.58 MiB), MSI `FerroSSH_0.1.0_x64_en-US.msi` (9.98 MiB), portable zip `dist-portable/FerroSSH-0.1.0-windows-x64-portable.zip` (9.7 MB).
 - ✅ Icons: `node scripts/gen-icons.mjs` generated and checked.
-- ✅ `ssh-core`: `cargo test` passes — 40 unit tests (config 6 + known_hosts 3 + jump 5 + profiles 6 + MobaXterm import 4 + export 2 + SFTP 2 + appconfig 12) + 9 end-to-end integration tests (`crates/ssh-core/tests/e2e.rs`, in-process russh server covering TOFU unknown/trust/match/tamper rejection, wrong password rejection, exec, interactive shell, local forwarding `-L`, dynamic SOCKS5 `-D`, jump host with two-hop fingerprints, encrypted keys (missing / wrong / correct passphrase) and public key auth, in-process ssh-agent (Windows named pipe / Unix socket), empty and unreachable agent errors).
+- ✅ `ssh-core`: `cargo test` passes — 41 unit tests (config 6 + known_hosts 4 + jump 5 + profiles 6 + MobaXterm import 4 + export 2 + SFTP error mapping and transfer control 2 + appconfig 12) + 9 end-to-end integration tests (`crates/ssh-core/tests/e2e.rs`, in-process russh server covering TOFU unknown/trust/match/tamper rejection, wrong password rejection, exec, interactive shell, local forwarding `-L`, dynamic SOCKS5 `-D`, jump host with two-hop fingerprints, encrypted keys (missing / wrong / correct passphrase) and public key auth, in-process ssh-agent (Windows named pipe / Unix socket), empty and unreachable agent errors).
 - ✅ Formatting and static checks: `cargo fmt --all -- --check` passes; `cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings` passes.
 - ✅ Dependency audit: `cargo audit` (0.23.0, local advisory-db mirror) scanned 608 dependencies — 0 vulnerabilities, 6 `unmaintained` warnings; CI workflow committed to `.github/workflows/ci.yml` (not yet executed on GitHub).
 - ✅ `ssh-cli`: `cargo build -p ssh-cli` passes; passphrase prompt flow verified via piped input.

@@ -1227,7 +1227,10 @@ fn local_reveal(path: String) -> Result<(), String> {
         let dir = if target.is_dir() {
             target.clone()
         } else {
-            target.parent().map(|p| p.to_path_buf()).unwrap_or(target.clone())
+            target
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or(target.clone())
         };
         std::process::Command::new("xdg-open")
             .arg(dir)

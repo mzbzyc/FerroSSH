@@ -237,12 +237,18 @@ where
         forwarded: forwarded_slot.clone(),
     };
 
-    let handle = timeout(CONNECT_TIMEOUT, client::connect_stream(config, stream, handler))
-        .await
-        .map_err(|_| {
+    let handle = timeout(
+        CONNECT_TIMEOUT,
+        client::connect_stream(config, stream, handler),
+    )
+    .await
+    .map_err(|_| {
         SshError::Io(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
-            format!("与 {host}:{port} 的 SSH 握手超时（{}s）", CONNECT_TIMEOUT.as_secs()),
+            format!(
+                "与 {host}:{port} 的 SSH 握手超时（{}s）",
+                CONNECT_TIMEOUT.as_secs()
+            ),
         ))
     })??;
 
