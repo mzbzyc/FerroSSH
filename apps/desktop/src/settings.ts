@@ -1,5 +1,6 @@
 import type { ITheme } from "@xterm/xterm";
 import type { ThemeFile } from "./config";
+import { normalizeLanguagePreference, type LanguagePreference } from "./i18n";
 
 /** 应用主题模式：深色 / 浅色 / 跟随系统 */
 export type ThemeMode = "dark" | "light" | "system";
@@ -43,6 +44,8 @@ export interface Settings {
   sftpRateLimitKB: number;
   /** 左侧会话栏宽度（px） */
   sidebarWidth: number;
+  /** 界面语言：跟随系统 / 简体中文 / English */
+  language: LanguagePreference;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -59,6 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sftpConflictPolicy: "ask",
   sftpRateLimitKB: 0,
   sidebarWidth: 280,
+  language: "system",
 };
 
 export const MIN_FONT_SIZE = 8;
@@ -153,6 +157,7 @@ export function normalizeSettings(raw: unknown): Settings {
     sidebarWidth: Number.isFinite(sidebarWidth)
       ? Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(sidebarWidth)))
       : DEFAULT_SETTINGS.sidebarWidth,
+    language: normalizeLanguagePreference(parsed.language),
   };
 }
 

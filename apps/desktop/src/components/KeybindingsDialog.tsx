@@ -9,6 +9,7 @@ import {
   normalizeBindings,
   type KeyContext,
 } from "../keybindings";
+import { useI18n } from "../i18n";
 
 export interface CommandMeta {
   id: string;
@@ -53,6 +54,7 @@ export function KeybindingsDialog({
   onOpenJson,
   onClose,
 }: Props) {
+  const { t } = useI18n();
   const [keyword, setKeyword] = useState("");
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -93,7 +95,7 @@ export function KeybindingsDialog({
       const combo = comboFromEvent(event);
       if (!combo) return;
       if (!/^(ctrl|alt|meta)\+/.test(combo) && !/^f\d{1,2}$/.test(combo)) {
-        setError("快捷键需要包含 Ctrl / Alt / Meta，或使用 F1–F12 功能键");
+        setError(t("keybindings.errorNeedsModifier"));
         return;
       }
       const existing = userMap.get(recordingId);
@@ -162,32 +164,34 @@ export function KeybindingsDialog({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal keybindings-modal" onClick={(e) => e.stopPropagation()}>
         <div className="kb-header">
-          <h2>键盘快捷方式</h2>
+          <h2>{t("keybindings.title")}</h2>
           <input
             className="kb-search"
-            placeholder="搜索命令或按键…"
+            placeholder={t("keybindings.searchPlaceholder")}
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
           />
           <button type="button" className="btn-ghost small" onClick={onOpenJson}>
-            打开 keybindings.json
+            {t("keybindings.openJson")}
           </button>
         </div>
         <div className="kb-hint">
-          点击快捷键单元格后按下新组合键即可修改（需要 Ctrl / Alt / Meta 或 F1–F12）；Esc 取消。
-          自定义绑定保存在 <code>keybindings.json</code>，覆盖默认键位；<code>when</code> 支持
-          terminal / input / sftp / sidebar / connected。
+          {t("keybindings.intro")}
+          {t("keybindings.introSavedPrefix")}
+          <code>keybindings.json</code>
+          {t("keybindings.introSavedSuffix")}
+          <code>when</code> terminal / input / sftp / sidebar / connected.
         </div>
         {error && <div className="kb-error">{error}</div>}
         <div className="kb-table">
           <div className="kb-row kb-head">
-            <span>命令</span>
-            <span>快捷键</span>
-            <span>来源</span>
+            <span>{t("keybindings.columnCommand")}</span>
+            <span>{t("keybindings.columnKeys")}</span>
+            <span>{t("keybindings.columnSource")}</span>
             <span />
           </div>
           <div className="kb-body">
-            {rows.length === 0 && <div className="kb-empty">没有匹配的命令</div>}
+            {rows.length === 0 && <div className="kb-empty">{t("keybindings.empty")}</div>}
             {rows.map(({ cmd, eff, defaults, conflictWith }) => (
               <div
                 key={cmd.id}
@@ -199,12 +203,12 @@ export function KeybindingsDialog({
                 </span>
                 <span className="kb-key-cell">
                   {recordingId === cmd.id ? (
-                    <span className="kb-recording">请按下新快捷键…（Esc 取消）</span>
+                    <span className="kb-recording">{t("keybindings.recording")}</span>
                   ) : eff ? (
                     <button
                       type="button"
                       className="kb-key"
-                      title="点击修改快捷键"
+                      title={t("keybindings.editTitle")}
                       onClick={() => {
                         setError(null);
                         setRecordingId(cmd.id);
@@ -216,13 +220,13 @@ export function KeybindingsDialog({
                     <button
                       type="button"
                       className="kb-key kb-key-empty"
-                      title="点击添加快捷键"
+                      title={t("keybindings.addTitle")}
                       onClick={() => {
                         setError(null);
                         setRecordingId(cmd.id);
                       }}
                     >
-                      未绑定
+                      {t("keybindings.unbound")}
                     </button>
                   )}
                   {eff?.source === "default" && defaults.length > 1 && (
@@ -235,40 +239,48 @@ export function KeybindingsDialog({
                   )}
                   {eff?.source === "user" && defaults.length > 0 && (
                     <span className="kb-default">
-                      默认 {defaults.map((b) => displayCombo(b.key)).join(" / ")}
+                      {t("keybindings.default", { keys: defaults.map((b) => displayCombo(b.key)).join(" / ") })}
                     </span>
                   )}
                   {conflictWith.length > 0 && (
                     <span
                       className="kb-conflict"
-                      title={`与 ${conflictWith.map((item) => item.title).join("、")} 使用相同快捷键`}
+                      title={t("keybindings.conflictTitle", {
+                        commands: conflictWith.map((item) => item.title).join(", "),
+                      })}
                     >
                       <span>
-                        与「{conflictWith.map((item) => item.title).join("」「")}」冲突
+                        {t("keybindings.conflictText", {
+                          commands: conflictWith.map((item) => item.title).join(" / "),
+                        })}
                       </span>
                       <button
                         type="button"
                         className="kb-replace"
-                        title="移除冲突命令的自定义键位，让当前命令使用该快捷键"
+                        title={t("keybindings.replaceTitle")}
                         onClick={() => replaceConflicts(conflictWith.map((item) => item.id))}
                       >
-                        一键替换
+                        {t("keybindings.replace")}
                       </button>
                     </span>
                   )}
                 </span>
                 <span className={`kb-source ${eff?.source ?? "none"}`}>
-                  {eff?.source === "user" ? "自定义" : eff?.source === "default" ? "默认" : "—"}
+                  {eff?.source === "user"
+                    ? t("keybindings.sourceUser")
+                    : eff?.source === "default"
+                      ? t("keybindings.sourceDefault")
+                      : "—"}
                 </span>
                 <span className="kb-actions">
                   {eff?.source === "user" && (
                     <button
                       type="button"
                       className="btn-ghost small"
-                      title="恢复默认"
+                      title={t("keybindings.resetTitle")}
                       onClick={() => resetCommand(cmd.id)}
                     >
-                      重置
+                      {t("common.reset")}
                     </button>
                   )}
                 </span>
@@ -278,10 +290,10 @@ export function KeybindingsDialog({
         </div>
         <div className="modal-actions">
           <span className="muted kb-foot-hint">
-            提示：终端聚焦时 Ctrl+K 等字符键不会被全局快捷键拦截，保证 Shell 正常输入。
+            {t("keybindings.tip")}
           </span>
           <button type="button" className="btn-primary" onClick={onClose}>
-            完成
+            {t("common.done")}
           </button>
         </div>
       </div>

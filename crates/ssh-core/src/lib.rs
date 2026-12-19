@@ -28,7 +28,7 @@ pub use import::{
 pub use jump::resolve_jumps;
 pub use known_hosts::{HostKeyPolicy, HostKeyStatus, KnownHosts};
 pub use profiles::{AuthRef, SessionProfile, SessionStore};
-pub use secrets::{account_key, delete_password, load_password, save_password};
+pub use secrets::{account_key, account_key_for, delete_password, load_password, save_password};
 pub use session::{
     private_key_needs_passphrase, private_key_permission_warning, unlock_private_key, Auth,
     ConnectOptions, ExecOutput, JumpHop, ShellEvent, ShellReader, ShellWriter, SshSession,

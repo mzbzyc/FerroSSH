@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fuzzyScore } from "../fuzzy";
 import type { HostSummary, SessionProfile } from "../types";
+import { useI18n } from "../i18n";
 
 interface Props {
   profiles: SessionProfile[];
@@ -28,6 +29,7 @@ export function QuickOpen({
   onConnectRaw,
   onClose,
 }: Props) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -53,7 +55,7 @@ export function QuickOpen({
           key: `profile-${profile.id}`,
           title: profile.name,
           detail: `${profile.user}@${profile.host}:${profile.port}${profile.group ? ` · ${profile.group}` : ""}`,
-          badge: "会话",
+          badge: t("quickopen.badgeProfile"),
           profile,
         },
       });
@@ -82,9 +84,9 @@ export function QuickOpen({
         item: {
           kind: "raw",
           key: "raw",
-          title: `连接到 ${q}`,
-          detail: "按 [user@]host[:port] 直接连接",
-          badge: "直连",
+          title: t("quickopen.connectTo", { query: q }),
+          detail: t("quickopen.directDetail"),
+          badge: t("quickopen.badgeDirect"),
           raw: q,
         },
       });
@@ -95,7 +97,7 @@ export function QuickOpen({
       list.sort((a, b) => a.order - b.order);
     }
     return list.slice(0, 60).map((entry) => entry.item);
-  }, [profiles, hosts, query]);
+  }, [profiles, hosts, query, t]);
 
   useEffect(() => {
     setActive((prev) => Math.min(prev, Math.max(0, items.length - 1)));
@@ -120,7 +122,7 @@ export function QuickOpen({
         <input
           ref={inputRef}
           className="palette-input"
-          placeholder="搜索会话 / 主机，或输入 user@host[:port] 直接连接"
+          placeholder={t("quickopen.placeholder")}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -143,7 +145,7 @@ export function QuickOpen({
           }}
         />
         <div className="palette-list" ref={listRef}>
-          {items.length === 0 && <div className="palette-empty">没有匹配的会话或主机</div>}
+          {items.length === 0 && <div className="palette-empty">{t("quickopen.empty")}</div>}
           {items.map((item, index) => (
             <button
               key={item.key}
@@ -160,7 +162,7 @@ export function QuickOpen({
             </button>
           ))}
         </div>
-        <div className="palette-hint">↑↓ 选择 · Enter 连接 · Esc 关闭</div>
+        <div className="palette-hint">{t("quickopen.hint")}</div>
       </div>
     </div>
   );

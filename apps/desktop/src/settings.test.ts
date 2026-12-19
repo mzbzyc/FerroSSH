@@ -151,3 +151,13 @@ describe("findCustomTheme / 选项列表", () => {
     expect(TERMINAL_SCHEME_OPTIONS.map((o) => o.id)).toContain("solarized-light");
   });
 });
+
+describe("界面语言设置", () => {
+  it("默认跟随系统，合法值保留，非法值回退", () => {
+    expect(DEFAULT_SETTINGS.language).toBe("system");
+    expect(normalizeSettings({ language: "zh-CN" }).language).toBe("zh-CN");
+    expect(normalizeSettings({ language: "en-US" }).language).toBe("en-US");
+    expect(normalizeSettings({ language: "fr-FR" }).language).toBe("system");
+    expect(normalizeSettings({}).language).toBe("system");
+  });
+});

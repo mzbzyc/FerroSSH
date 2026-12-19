@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fuzzyScore } from "../fuzzy";
+import { useI18n } from "../i18n";
 
 export interface PaletteCommand {
   id: string;
@@ -21,6 +22,7 @@ interface Props {
 
 /** 命令面板（VS Code 风格）：Ctrl+Shift+P / F1 打开，模糊搜索并执行命令 */
 export function CommandPalette({ commands, recent, onRun, onClose }: Props) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -76,7 +78,7 @@ export function CommandPalette({ commands, recent, onRun, onClose }: Props) {
         <input
           ref={inputRef}
           className="palette-input"
-          placeholder="输入命令名称（例如：主题、SFTP、分屏、工作区…）"
+          placeholder={t("palette.placeholder")}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -99,7 +101,7 @@ export function CommandPalette({ commands, recent, onRun, onClose }: Props) {
           }}
         />
         <div className="palette-list" ref={listRef}>
-          {items.length === 0 && <div className="palette-empty">没有匹配的命令</div>}
+          {items.length === 0 && <div className="palette-empty">{t("palette.empty")}</div>}
           {items.map((cmd, index) => (
             <button
               key={cmd.id}
@@ -117,7 +119,7 @@ export function CommandPalette({ commands, recent, onRun, onClose }: Props) {
             </button>
           ))}
         </div>
-        <div className="palette-hint">↑↓ 选择 · Enter 执行 · Esc 关闭</div>
+        <div className="palette-hint">{t("palette.hint")}</div>
       </div>
     </div>
   );

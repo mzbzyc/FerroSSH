@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { COLOR_TAGS } from "../colors";
 import { Modal } from "./Modal";
+import { useI18n } from "../i18n";
 
 export interface ConnectFormValues {
   label: string;
@@ -73,6 +74,7 @@ export function ConnectDialog({
   onSubmit,
   onSaveProfile,
 }: Props) {
+  const { t } = useI18n();
   const [values, setValues] = useState<ConnectFormValues>(
     initial ?? EMPTY_CONNECT_FORM,
   );
@@ -92,35 +94,35 @@ export function ConnectDialog({
 
   return (
     <Modal onClose={onCancel} busy={disabled} onSubmit={submit}>
-        <h2>{values.profileId ? "编辑或连接会话" : "新建 SSH 连接"}</h2>
+        <h2>{values.profileId ? t("connect.titleEdit") : t("connect.titleNew")}</h2>
         {notice && <div className="form-notice">{notice}</div>}
 
         <label>
-          <span>显示名称</span>
+          <span>{t("connect.displayName")}</span>
           <input
             value={values.label}
             onChange={(e) => set("label", e.target.value)}
-            placeholder="可选，默认 user@host"
+            placeholder={t("connect.displayNamePlaceholder")}
             autoFocus
           />
         </label>
 
         <label>
-          <span>分组（可选，用于侧栏归类）</span>
+          <span>{t("connect.group")}</span>
           <input
             value={values.group}
             onChange={(e) => set("group", e.target.value)}
-            placeholder="如 prod/web"
+            placeholder={t("connect.groupPlaceholder")}
           />
         </label>
 
         <div className="color-tags">
-          <span className="color-tags-label">颜色标签</span>
+          <span className="color-tags-label">{t("connect.colorTag")}</span>
           <button
             type="button"
             className={`color-swatch none ${values.colorTag ? "" : "active"}`}
-            title="无颜色"
-            aria-label="无颜色"
+            title={t("connect.noColor")}
+            aria-label={t("connect.noColor")}
             onClick={() => set("colorTag", "")}
           >
             ∅
@@ -132,7 +134,7 @@ export function ConnectDialog({
               className={`color-swatch ${values.colorTag === tag.id ? "active" : ""}`}
               style={{ background: tag.color }}
               title={tag.label}
-              aria-label={`颜色 ${tag.label}`}
+              aria-label={t("connect.colorLabel", { label: tag.label })}
               aria-pressed={values.colorTag === tag.id}
               onClick={() => set("colorTag", tag.id)}
             />
@@ -141,7 +143,7 @@ export function ConnectDialog({
 
         <div className="row">
           <label className="grow">
-            <span>主机（IP 或域名）</span>
+            <span>{t("connect.host")}</span>
             <input
               value={values.host}
               onChange={(e) => set("host", e.target.value)}
@@ -150,7 +152,7 @@ export function ConnectDialog({
             />
           </label>
           <label className="port">
-            <span>端口</span>
+            <span>{t("connect.port")}</span>
             <input
               value={values.port}
               onChange={(e) => set("port", e.target.value)}
@@ -160,7 +162,7 @@ export function ConnectDialog({
         </div>
 
         <label>
-          <span>用户名</span>
+          <span>{t("connect.user")}</span>
           <input
             value={values.user}
             onChange={(e) => set("user", e.target.value)}
@@ -170,18 +172,18 @@ export function ConnectDialog({
         </label>
 
         <label>
-          <span>密码（留空则使用系统钥匙串中已保存的密码）</span>
+          <span>{t("connect.password")}</span>
           <input
             type="password"
             value={values.password}
             onChange={(e) => set("password", e.target.value)}
-            placeholder="仅本次连接使用，不写入配置文件"
+            placeholder={t("connect.passwordPlaceholder")}
             autoComplete="off"
           />
         </label>
 
         <label>
-          <span>私钥路径（可选，优先于密码）</span>
+          <span>{t("connect.identity")}</span>
           <input
             value={values.identityPath}
             onChange={(e) => set("identityPath", e.target.value)}
@@ -190,12 +192,12 @@ export function ConnectDialog({
         </label>
 
         <label>
-          <span>私钥口令（仅加密私钥需要，不写入配置）</span>
+          <span>{t("connect.passphrase")}</span>
           <input
             type="password"
             value={values.passphrase}
             onChange={(e) => set("passphrase", e.target.value)}
-            placeholder="未加密私钥留空即可"
+            placeholder={t("connect.passphrasePlaceholder")}
             autoComplete="off"
           />
         </label>
@@ -206,12 +208,12 @@ export function ConnectDialog({
             checked={values.useAgent}
             onChange={(e) => set("useAgent", e.target.checked)}
           />
-          <span>使用 ssh-agent 认证（优先于私钥与密码，私钥不经过本程序）</span>
+          <span>{t("connect.useAgent")}</span>
         </label>
 
         {values.useAgent && (
           <label>
-            <span>Agent 套接字 / 命名管道（留空自动探测）</span>
+            <span>{t("connect.agentSock")}</span>
             <input
               value={values.agentSock}
               onChange={(e) => set("agentSock", e.target.value)}
@@ -221,11 +223,11 @@ export function ConnectDialog({
         )}
 
         <label>
-          <span>跳板机 ProxyJump（可选，多跳用逗号分隔）</span>
+          <span>{t("connect.jump")}</span>
           <input
             value={values.jump}
             onChange={(e) => set("jump", e.target.value)}
-            placeholder="user@bastion:22 或 ~/.ssh/config 中的别名"
+            placeholder={t("connect.jumpPlaceholder")}
           />
         </label>
 
@@ -236,7 +238,7 @@ export function ConnectDialog({
               checked={values.saveProfile}
               onChange={(e) => set("saveProfile", e.target.checked)}
             />
-            <span>连接成功后保存为会话（显示在左侧「我的会话」，不保存明文密码）</span>
+            <span>{t("connect.saveProfile")}</span>
           </label>
         )}
 
@@ -246,7 +248,7 @@ export function ConnectDialog({
             checked={values.savePassword}
             onChange={(e) => set("savePassword", e.target.checked)}
           />
-          <span>认证成功后把密码保存到系统钥匙串（Windows 凭据管理器 / macOS 钥匙串）</span>
+          <span>{t("connect.savePassword")}</span>
         </label>
 
         {error && <div className="form-error">{error}</div>}
@@ -258,16 +260,16 @@ export function ConnectDialog({
               className="btn-ghost"
               onClick={() => onSaveProfile(values)}
               disabled={disabled}
-              title="只保存会话配置，不发起连接"
+              title={t("connect.saveChangesTitle")}
             >
-              {savingProfile ? "保存中…" : "保存修改"}
+              {savingProfile ? t("common.saving") : t("connect.saveChanges")}
             </button>
           )}
           <button type="button" className="btn-ghost" onClick={onCancel} disabled={disabled}>
-            取消
+            {t("common.cancel")}
           </button>
           <button type="submit" className="btn-primary" disabled={disabled}>
-            {busy ? "连接中…" : "连接"}
+            {busy ? t("common.connecting") : t("connect.connect")}
           </button>
         </div>
     </Modal>

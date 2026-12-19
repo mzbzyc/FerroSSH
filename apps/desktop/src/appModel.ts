@@ -13,6 +13,7 @@ import {
   MIN_SIDEBAR_WIDTH,
 } from "./settings";
 import type { SessionProfile, Snippet } from "./types";
+import { t } from "./i18n";
 
 /** 恢复标签上限（与 parseRestoredTabs 保持一致） */
 export const MAX_RESTORED_TABS = 20;
@@ -164,14 +165,14 @@ export function profileNotice(profile: SessionProfile): string | null {
   const kind = profile.auth.kind;
   if (profile.passwordRequired) {
     return kind === "privateKey"
-      ? "该会话使用私钥认证，口令未迁移（不会写入配置）；如私钥已加密请在「私钥口令」中填写。"
-      : "该会话的密码未从其他客户端迁移；请输入密码后连接（可勾选保存到系统钥匙串，下次无需再输入）。";
+      ? t("profile.noticePrivateKeyRequired")
+      : t("profile.noticePasswordRequired");
   }
   if (kind === "keychain") {
-    return "该会话使用系统钥匙串中保存的密码；如未保存或已失效，请重新输入密码。";
+    return t("profile.noticeKeychain");
   }
   if (kind === "privateKey") {
-    return "该会话使用私钥认证；如私钥已加密请在「私钥口令」中填写。";
+    return t("profile.noticePrivateKey");
   }
   return null;
 }

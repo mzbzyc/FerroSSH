@@ -45,7 +45,7 @@ $env:Path = "D:\rust\cargo\bin;D:\tools\mingw64\bin;" + $env:Path
 git clone https://github.com/mzbzyc/FerroSSH.git
 cd FerroSSH
 
-cargo test                # ssh-core：41 条单测（config 6 + known_hosts 4 + jump 5 + profiles 6 + import 4 + export 2 + sftp 2 + appconfig 12）+ 9 条端到端集成测试
+cargo test                # ssh-core：46 条单测（config / known_hosts / jump / profiles / secrets / import / export / sftp / appconfig）+ 9 条端到端集成测试
 
 cargo run -p ssh-cli -- list
 cargo run -p ssh-cli -- exec <alias-or-host> -- "uname -a"
@@ -62,8 +62,11 @@ cargo run -p ssh-cli -- forward <alias-or-host> -R 127.0.0.1:9000:127.0.0.1:22
 cargo run -p ssh-cli -- --jump bastion exec <alias-or-host> -- "uname -a"
 
 # 认证增强：加密私钥口令 / ssh-agent
-cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519 --passphrase '***' exec <alias-or-host> -- "id"
-cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519_encrypted shell <alias-or-host>   # 不传 --passphrase 时交互式询问（不回显，最多 3 次）
+# 为避免明文凭据出现在进程列表与 shell 历史中，--password / --passphrase 默认禁用；请改用环境变量或交互输入
+FERROSSH_PASSPHRASE='***' cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519 exec <alias-or-host> -- "id"
+FERROSSH_PASSWORD='***' cargo run -p ssh-cli -- exec <alias-or-host> -- "id"
+cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519_encrypted shell <alias-or-host>   # 不传口令时交互式询问（不回显，最多 3 次）
+cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519 --passphrase '***' --insecure exec <alias-or-host> -- "id"  # 确需命令行传参时加 --insecure
 cargo run -p ssh-cli -- --agent exec <alias-or-host> -- "uname -a"              # 自动探测 SSH_AUTH_SOCK / OpenSSH 管道 / Pageant
 cargo run -p ssh-cli -- --agent-sock '\\.\pipe\openssh-ssh-agent' exec <alias-or-host> -- "id"
 
@@ -78,13 +81,13 @@ cargo run -p ssh-cli -- sessions export --format ssh-config --output ./ssh_confi
 cargo run -p ssh-cli -- sessions export --format mobaxterm --output ./MobaXterm.ini # 导出 MobaXterm 书签格式
 ```
 
-通用参数（子命令前后均可）：`--user`、`--port` / `-p`、`--identity` / `-i`、`--password`、`--passphrase`、`--agent`、`--agent-sock`、`--save-password`、`--insecure`（跳过主机密钥校验，仅测试）、`--config`、`--jump`、`--sessions-file`。
+通用参数（子命令前后均可）：`--user`、`--port` / `-p`、`--identity` / `-i`、`--password` / `--passphrase`（默认禁用，需配合 `--insecure`；推荐改用环境变量 `FERROSSH_PASSWORD` / `FERROSSH_PASSPHRASE`、交互式或管道输入）、`--agent`、`--agent-sock`、`--save-password`、`--insecure`（跳过主机密钥校验，仅测试；同时允许命令行明文凭据）、`--config`、`--jump`、`--sessions-file`。
 
 > Git Bash 下给原生 exe 传远端绝对路径（如 `/etc`）会被 MSYS 自动改写成 Windows 路径，需加 `MSYS_NO_PATHCONV=1`，本地路径则写成 `D:/temp/x.bin` 这种 Windows 形式。
 
 认证顺序：`--agent` / `--agent-sock` > `--identity` 私钥 > ssh config 中第一个存在的 `IdentityFile` > `--password` > 钥匙串已保存密码 > 交互式输入。
 
-安全提示：`--passphrase` 会出现在进程命令行里，交互式输入（不回显）更安全；密码与私钥口令在终端上都以 `*` 回显（raw mode 不可用时退化为明文读取）。
+安全提示：`--password` / `--passphrase` 会出现在进程命令行里，因此默认禁用；请使用环境变量 `FERROSSH_PASSWORD` / `FERROSSH_PASSPHRASE`、交互式输入或管道输入，确需命令行传参请同时加 `--insecure`。密码与私钥口令在终端上都以 `*` 回显（raw mode 不可用时退化为明文读取）。
 
 ### 2. 桌面端（需要 Rust + Node 20+，Windows 需 WebView2）
 
@@ -97,6 +100,10 @@ npm run tauri build      # 打安装包（Windows：NSIS .exe 安装包 + MSI）
 # 只编译 release 可执行文件（不打包安装程序），并生成便携版 zip
 npm run tauri build -- --no-bundle
 (cd ../.. && bash scripts/package-portable.sh)   # 产出 dist-portable/FerroSSH-<version>-windows-x64-portable.zip
+
+# macOS / Linux 发行包（deb / AppImage / rpm / .app zip / .dmg + SHA256SUMS）
+bash scripts/package-macos.sh
+bash scripts/package-linux.sh
 ```
 
 > 前端单独校验：`npm run build`（`tsc` 类型检查 + `vite build`）。重新生成图标：`node scripts/gen-icons.mjs`。
@@ -113,14 +120,14 @@ npm run tauri build -- --no-bundle
 4. 指纹与记录不一致 → 返回 `ConnectError::HostKeyMismatch { expected, actual }`，直接阻断并提示，不发送密码；
 5. CLI 行为一致：首次连接在终端里询问 `[y/N]`。
 
-known_hosts 文件格式（每行一条）：`<host>:<port> SHA256:<base64>`，路径 `~/.ferrossh/known_hosts`。
+FerroSSH 自己的记录文件（每行一条）：`<host>:<port> SHA256:<base64>`，路径 `~/.ferrossh/known_hosts`（Unix 下目录 0700、文件 0600）。校验时会**只读**参考系统 `~/.ssh/known_hosts`：支持 `host` / `[host]:port`、逗号分隔主机列表、`|1|` 哈希主机名（HMAC-SHA1）、`*` / `?` 通配；`@revoked` 命中直接拒绝，`@cert-authority` 行忽略；写入始终只写自有文件，不改动系统文件。
 
 ### 凭据存储
 
-- 桌面端连接弹窗勾选「保存密码到系统钥匙串」，认证成功后写入系统凭据库（Windows Credential Manager / macOS Keychain / Linux Secret Service），条目为 `(service="FerroSSH", account="user@host:port")`；
+- 桌面端连接弹窗勾选「保存密码到系统钥匙串」，认证成功后写入系统凭据库（Windows Credential Manager / macOS Keychain / Linux Secret Service），条目为 `(service="FerroSSH", account="user@host:port#<profileId>")`（同一主机不同会话可保存不同密码；无 profile 的手动连接回退旧键 `user@host:port`）；
 - 密码留空时自动尝试读取钥匙串中的已保存密码；
 - 读出的密码用 `zeroize::Zeroizing<String>` 包裹，离开作用域自动清零；
-- `ssh_forget_password(user, host, port)` 可删除已保存的密码。
+- `ssh_forget_password(user, host, port, profileId?)` 可删除已保存的密码（带 profileId 时删除对应会话的条目）。
 
 ### 私钥口令与 ssh-agent
 
@@ -342,10 +349,16 @@ apps/desktop/
 ├── index.html
 ├── scripts/gen-icons.mjs          # 纯 Node 生成 PNG/ICO 图标
 ├── src/
-│   ├── main.tsx / App.tsx         # 标签页（重启恢复占位标签 / 重命名 / 固定 / 拖拽 / 溢出列表 / Ctrl+Tab）、会话状态、TOFU 重试流程、分屏 / 广播 / 片段 / 转发、会话管理、文件化配置加载与热重载、命令注册表（38 条）与全局快捷键、工作区与登录任务、通知中心、侧栏宽度拖动、命令行参数（连接目标 / --workspace）
+│   ├── main.tsx / App.tsx         # 应用容器（1167 行）：标签页状态、TOFU 重试流程、分屏 / 广播 / 转发、文件化配置与语言切换、命令注册表（38 条）与全局快捷键、通知中心、侧栏宽度拖动、启动静默检查更新
+│   ├── appCommands.ts             # 命令面板 / 快捷键共用的命令注册表（标题与分类走 i18n）
+│   ├── appTypes.ts                # App 层共享类型（PendingHostKey / MenuKind / ConnectResult / Notification / PromptState）
+│   ├── i18n.ts                    # i18n 运行时（t 插值、语言解析 / 切换 / 订阅、useI18n）
+│   ├── locales/                   # zh-CN.ts（源语言，MessageKey 类型）与 en-US.ts（编译期校验键完整）
+│   ├── updater.ts                 # Tauri updater 封装（检查更新 / 下载安装 / 重启）
+│   ├── hooks/                     # useConfigFiles（配置加载 / 热重载 / 防抖保存 / 主题导入）/ useProfiles / useTasks / useWorkspaces
 │   ├── api.ts                     # invoke / listen 封装、base64 工具、错误归一化
 │   ├── config.ts                  # 配置文件类型（ThemeFile / Keybinding / TaskDef / Workspace* / UiState / ConfigSnapshot）、config_* 命令封装、旧 localStorage 迁移读取
-│   ├── settings.ts                # 设置模型 / 归一化、主题解析、CSS 变量与自定义主题应用、终端配色方案、下载与 SFTP 选项
+│   ├── settings.ts                # 设置模型 / 归一化（含界面语言 language）、主题解析、CSS 变量与自定义主题应用、终端配色方案、下载与 SFTP 选项
 │   ├── keybindings.ts             # 默认键位、组合键规范化、when 条件求值、上下文识别与匹配、冲突检测辅助
 │   ├── fuzzy.ts                   # 子序列模糊匹配打分（命令面板 / 快速打开）
 │   ├── colors.ts                  # 会话颜色标签调色板
@@ -356,7 +369,7 @@ apps/desktop/
 │   ├── downloadTree.ts            # 整目录递归下载的纯逻辑（展开远端目录树、本地目录创建列表、按目录标记同名冲突）
 │   ├── appModel.ts                # App 层纯数据模型（Tab / 会话恢复 / 排序 / 表单脱敏 / 配置归一化 / 钳制等，可单测）
 │   ├── sessionBus.ts              # 会话事件总线：全局单例监听 ssh://data / ssh://closed / ssh://cwd 并按 sessionId 分发
-│   ├── *.test.ts                  # vitest 单元测试（cwd / fuzzy / keybindings / settings / colors / appModel / sftpSort / transferQueue / uploadTree / downloadTree，72 条）
+│   ├── *.test.ts                  # vitest 单元测试（cwd / fuzzy / keybindings / settings / colors / appModel / sftpSort / transferQueue / uploadTree / downloadTree / i18n，77 条）
 │   ├── types.ts                   # HostSummary / ConnectRequest / ConnectError / Sftp* / LocalListing / CwdEvent / OpenTarget / Forward* / Snippet / SessionProfile / AuthRef / ImportSummary / ExportFormat
 │   ├── styles.css                 # 深 / 浅主题变量 + 全部组件样式（含 M9–M11 弹层 / 通知 / 命令面板等）
 │   └── components/
@@ -364,7 +377,10 @@ apps/desktop/
 │       ├── ConnectDialog.tsx      # 主机 / 端口 / 用户 / 分组 / 颜色标签 / 密码 / 私钥 / 私钥口令 / ssh-agent / 跳板机 / 保存密码 / 保存为会话 / 保存修改
 │       ├── ExportDialog.tsx       # 导出会话（ssh config / MobaXterm）
 │       ├── HostKeyDialog.tsx      # 首次连接指纹确认
-│       ├── SettingsDialog.tsx     # 设置弹窗（左侧分类导航 / 搜索跨分类过滤 / 外观与自定义主题导入删除 / 终端字体族与行高 / SFTP / 配置文件链接与重新加载 / 单项重置）
+│       ├── TopBar.tsx             # 标签栏 / 工具栏分组 / 分屏与片段菜单 / 标签右键与全部标签菜单 / 重命名与拖拽
+│       ├── StatusBar.tsx          # 连接状态 / 主机指纹详情 / 广播与传输徽标 / 主题 / 配置 / 通知中心
+│       ├── TerminalArea.tsx       # 终端区渲染、可拖动分屏分隔条、恢复标签占位与空状态引导
+│       ├── SettingsDialog.tsx     # 设置弹窗（左侧分类导航 / 搜索跨分类过滤 / 外观、界面语言与自定义主题 / 终端字体族与行高 / SFTP / 配置文件链接与重新加载 / 软件更新检查与安装 / 单项重置）
 │       ├── KeybindingsDialog.tsx  # 键盘快捷方式（搜索 / 录制 / 冲突高亮与一键替换 / 显示默认值 / 单项重置 / 打开 keybindings.json）
 │       ├── CommandPalette.tsx     # 命令面板（分类 / 模糊搜索 / 最近使用 / 禁用项）
 │       ├── QuickOpen.tsx          # 快速打开（会话 / ssh config 主机 / user@host 直连）
@@ -378,10 +394,10 @@ apps/desktop/
 │       ├── ForwardDialog.tsx      # 端口转发管理（-L / -R / -D 启动、列表、停止）
 │       └── SftpPanel.tsx          # 远端/本地文件面板（面包屑 + Ctrl+L 路径输入 / 双栏本地侧右键菜单与多选 / 多选批量递归删除 / 整目录递归上传与下载 / 收藏 / 类型图标与列排序 / 权限时间列 / 隐藏文件 / 直接下载 / 双栏 / 跟随暂停恢复 / cd 到这里 / 底部传输中心：串行队列、进度汇总、重试与清除 / 同名冲突确认弹窗与策略）
 └── src-tauri/
-    ├── tauri.conf.json            # 窗口 1280x800、CSP、图标
-    ├── capabilities/default.json  # core:default + dialog:default
+    ├── tauri.conf.json            # 窗口 1280x800、CSP、图标、plugins.updater（占位公钥 + GitHub Releases latest.json 端点）
+    ├── capabilities/default.json  # core:default + dialog:default + updater:default + process:default
     ├── icons/                     # 已生成
-    └── src/{main,lib}.rs          # 42 个 command + 7 个事件 + pump_shell 后台泵 + 单实例插件（可用 FERROSSH_NO_SINGLE_INSTANCE 关闭）+ 配置目录监视线程 + 命令行参数解析（连接目标 / --workspace）
+    └── src/                       # lib.rs 入口（插件注册 / setup / invoke_handler）+ state.rs（AppState）+ commands/{ssh,sftp,forward,local,profile,config,launch}.rs（42 个 command、7 个事件、pump_shell 后台泵、单实例、配置目录监听、启动参数解析）
 ```
 
 ### IPC 协议
@@ -438,7 +454,7 @@ apps/desktop/
 
 ## CI 与依赖安全审计
 
-`.github/workflows/ci.yml` 包含四个 job：
+`.github/workflows/ci.yml` 包含五个 job：
 
 | job | 内容 |
 |---|---|
@@ -446,6 +462,9 @@ apps/desktop/
 | `frontend` | `npm ci` + `npm run build`（tsc + vite） |
 | `audit` | 安装 `cargo-audit` 后运行 `cargo audit`，发现 RUSTSEC 漏洞时失败 |
 | `deny` | 安装 `cargo-deny` 后运行 `cargo deny check`（许可证白名单、来源、通配版本、安全公告；`deny.toml` 中忽略 3 条 Linux secret-service 传递依赖的 unmaintained 公告） |
+| `bundle`（ubuntu-22.04 / macos-latest / windows-latest 矩阵） | U30 打包冒烟：分别执行 `npm run tauri build -- --bundles deb` / `app` / `nsis`，列出并上传 `target/release/bundle/` artifact（保留 7 天） |
+
+`.github/workflows/release.yml` 在推送 `v*` tag 时触发：三平台构建（macOS 为 universal 二进制）并创建草稿 GitHub Release；按 Secrets 自动生成 `apps/desktop/src-tauri/release.conf.json` overlay（配置了 `TAURI_SIGNING_PRIVATE_KEY` 时开启 `createUpdaterArtifacts` 并附带 `latest.json`，配置了 `WINDOWS_CERTIFICATE` 时写入证书指纹）。签名、updater 密钥与 Secrets 清单见 [`docs/release.md`](docs/release.md)。
 
 本机执行（GitHub 访问受限时用 gitcode 上的 advisory-db 镜像，克隆到 `D:/rust/advisory-db`）：
 
@@ -465,18 +484,15 @@ bash scripts/audit.sh          # 等价于 cargo audit --db D:/rust/advisory-db 
 - `npm run tauri build -- --no-bundle` 只编译 release 可执行文件；再执行 `bash scripts/package-portable.sh` 生成 `dist-portable/FerroSSH-<version>-windows-x64-portable.zip`（解压后双击 `ferrossh-desktop.exe` 即用，运行依赖系统自带的 WebView2 Runtime）；
 - 本机工具链为 `x86_64-pc-windows-gnu`，产物位于 workspace 根目录 `target/release/`。
 
-### 代码签名（待接入，需要证书）
+### 代码签名与自动更新
 
-1. 准备 Authenticode 代码签名证书（OV / EV，`.pfx` 或已导入当前用户证书存储）；
-2. `tauri.conf.json` → `bundle.windows` 配置 `certificateThumbprint`（证书指纹）、`digestAlgorithm: "sha256"`、`timestampUrl: "http://timestamp.digicert.com"`；CI 中通过 secrets 注入证书；
-3. `npm run tauri build` 会自动对 exe 与安装包签名（`Get-AuthenticodeSignature` 可校验结果）。
+签名配置与 CI 密钥流程已接入，完整步骤见 [`docs/release.md`](docs/release.md)：
 
-### 自动更新（待接入，需要发布服务器）
-
-1. 生成更新签名密钥：`npm run tauri signer generate -- -w ~/.tauri/FerroSSH.key`，公钥填入 `tauri.conf.json` → `plugins.updater.pubkey`；
-2. 添加 `tauri-plugin-updater`（Rust 侧 `.plugin(tauri_plugin_updater::Builder::new().build())`，capability 增加 `updater:default`），`tauri.conf.json` 配置 `plugins.updater.endpoints: ["https://<release-host>/FerroSSH/latest.json"]`；
-3. 发布时设置环境变量 `TAURI_SIGNING_PRIVATE_KEY`（与 `bundle.createUpdaterArtifacts: true`）生成 `.sig` 与 `latest.json` 上传到 endpoints，客户端启动时检查并下载安装；
-4. 未配置发布服务器前不要开启 `createUpdaterArtifacts`，避免构建失败。
+- **Windows Authenticode**：在 GitHub Secrets 配置 `WINDOWS_CERTIFICATE`（pfx 的 base64）与 `WINDOWS_CERTIFICATE_PASSWORD`；`release.yml` 导入证书后把指纹写入 `release.conf.json` overlay（`certificateThumbprint` / `digestAlgorithm: sha256` / `timestampUrl`），base 配置不写死证书，未配置时退回未签名构建；
+- **macOS 签名与公证**：配置 `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`、`APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`，由 `tauri-action` 自动签名并公证；
+- **Tauri updater**：Rust 侧已注册 `tauri-plugin-updater` / `tauri-plugin-process`，`capabilities/default.json` 已授予 `updater:default` 与 `process:default`；`tauri.conf.json` → `plugins.updater` 配置了占位公钥与 `https://github.com/mzbzyc/FerroSSH/releases/latest/download/latest.json` 端点；前端 `src/updater.ts` 封装检查 / 下载安装 / 重启，启动 4 秒后静默检查一次（发现新版本才通知），设置 → 配置 →「软件更新」可手动检查并安装；
+- **发布更新**：用 `npx tauri signer generate` 生成密钥对，把公钥替换进 `tauri.conf.json`，私钥与密码放入 Secrets `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`；推送 `v*` tag 后 `release.yml` 会生成带 `.sig` 的更新包与 `latest.json`（草稿 Release，确认后发布）；
+- **本地打包脚本**：Windows `scripts/package-portable.sh`、macOS `scripts/package-macos.sh`、Linux `scripts/package-linux.sh`（自动生成 `SHA256SUMS`）。
 
 ## 当前限制
 
@@ -496,15 +512,16 @@ bash scripts/audit.sh          # 等价于 cargo audit --db D:/rust/advisory-db 
 - 登录任务在会话 Shell 就绪后自动执行一次（`delayMs` 后逐条写入 `commands`，不等待命令执行完成），仅支持文本命令；`tasks.json` 修改后需等待热加载生效再连接
 - 通知中心列表保存在内存中（最多 50 条），重启后清空；toast 4.5 秒自动消失
 - 旧版 localStorage 数据首次启动迁移到配置文件后即清除（回退到旧版本将读不到这些设置）
-- 自动更新（Tauri updater）与安装包代码签名（Authenticode）尚未接入：需要发布服务器与代码签名证书，配置步骤见 `docs/mvp-plan.md`
+- 自动更新（Tauri updater）已接入，但仓库中的 `plugins.updater.pubkey` 是占位公钥、端点为 GitHub Releases 地址：正式发布前需替换为正式公钥并在 Release 中提供 `latest.json`；Windows / macOS 安装包签名需在 CI 配置对应 Secrets 后生效（见 `docs/release.md`）
+- i18n 已覆盖菜单、工具栏、状态栏、侧栏、全部弹窗、命令面板与通知；`SftpPanel` 内部文案（约 150 条）尚未抽取，切换到 English 时该面板仍显示中文
 
 ## 验证状态
 
-- ✅ 前端：`npm install` + `npm run build`（tsc + vite）已在本机通过（82 个模块）；`npm test`（vitest）72 条单元测试全绿（cwd 8 + fuzzy 4 + keybindings 12 + settings 13 + colors 2 + appModel 15 + sftpSort 4 + transferQueue 6 + uploadTree 4 + downloadTree 4）
-- ✅ Rust 全量验证（临时安装 Rust 1.100.1 GNU 工具链与 MinGW-w64 gcc 16.2.0 后执行）：`cargo test -p ssh-core` 41 条单测 + 9 条端到端集成测试全绿（含新增 `transfer_control_tracks_cancel_flag`）；`cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings` 通过；`cargo fmt --all -- --check` 通过；`cargo check -p ferrossh-desktop` 与 release 构建通过
-- ✅ 本轮重新打包（`npm run tauri build`，`x86_64-pc-windows-gnu`）：`target/release/ferrossh-desktop.exe`（34 MB）、NSIS `FerroSSH_0.1.0_x64-setup.exe`（6.58 MiB）、MSI `FerroSSH_0.1.0_x64_en-US.msi`（9.98 MiB）、便携 zip `dist-portable/FerroSSH-0.1.0-windows-x64-portable.zip`（9.7 MB）
+- ✅ 前端：`npm install` + `npm run build`（tsc + vite）已在本机通过（93 个模块）；`npm test`（vitest）77 条单元测试全绿（cwd 8 + fuzzy 4 + keybindings 12 + settings 14 + colors 2 + appModel 15 + sftpSort 4 + transferQueue 6 + uploadTree 4 + downloadTree 4 + i18n 4）
+- ✅ Rust 全量验证（临时安装 Rust 1.100.1 GNU 工具链与 MinGW-w64 gcc 16.2.0 后执行）：`cargo test -p ssh-core` 46 条单测 + 9 条端到端集成测试全绿（含 D6/D7/D8 新增的 OpenSSH known_hosts 只读解析、profileId 钥匙串键、目录权限测试）；`cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings` 与 `cargo clippy -p ferrossh-desktop -- -D warnings` 通过；`cargo fmt --all -- --check` 通过；`cargo check -p ferrossh-desktop` 与 release 构建通过
+- ✅ 本轮重新打包（`npm run tauri build`，`x86_64-pc-windows-gnu`，含 updater / process 插件，约 2 分 18 秒）：`target/release/ferrossh-desktop.exe`（40.1 MB）、NSIS `FerroSSH_0.1.0_x64-setup.exe`（7.68 MiB）、MSI `FerroSSH_0.1.0_x64_en-US.msi`（11.67 MiB）、便携 zip `dist-portable/FerroSSH-0.1.0-windows-x64-portable.zip`（11.3 MiB）
 - ✅ 图标：`node scripts/gen-icons.mjs` 已生成并检查
-- ✅ `ssh-core`：`cargo test` 通过 —— 41 条单测（config 6 + known_hosts 4 + jump 5，含「跳板机加密私钥回退 ssh-agent」+ profiles 6 + MobaXterm 导入 4 + 导出 2 + SFTP 错误映射与传输控制 2 + appconfig 12：JSONC 注释 / 尾逗号 / 未闭合、默认文件生成、保存保留未知字段、损坏回退、旧 localStorage 迁移、快捷键校验、tasks 读写、主题导入去重删除、工作区往返、配置签名变化）+ 9 条端到端集成测试（`crates/ssh-core/tests/e2e.rs`，进程内起 russh 服务端，覆盖 TOFU 未知/信任/匹配/篡改拒绝、错误密码拒绝、exec、交互式 Shell、本地转发 `-L`、SOCKS5 动态转发 `-D`、经跳板机连接并记录两跳指纹、加密私钥（缺口令 / 错口令 / 正确口令）与公钥认证、进程内 ssh-agent（Windows 命名管道 / Unix socket）认证、空 agent 与不可达 agent 的报错）
+- ✅ `ssh-core`：`cargo test` 通过 —— 46 条单测（appconfig 12 + config 6（Unix 额外 1 条权限测试）+ export 2 + MobaXterm 导入 4 + jump 5 + known_hosts 7（含 OpenSSH 只读解析 / 哈希主机名 / `@revoked` 拒绝）+ profiles 7（含 profileId 钥匙串键与旧键兼容）+ secrets 1 + SFTP 2）+ 9 条端到端集成测试（`crates/ssh-core/tests/e2e.rs`，进程内起 russh 服务端，覆盖 TOFU 未知/信任/匹配/篡改拒绝、错误密码拒绝、exec、交互式 Shell、本地转发 `-L`、SOCKS5 动态转发 `-D`、经跳板机连接并记录两跳指纹、加密私钥（缺口令 / 错口令 / 正确口令）与公钥认证、进程内 ssh-agent（Windows 命名管道 / Unix socket）认证、空 agent 与不可达 agent 的报错）
 - ✅ 格式与静态检查：`cargo fmt --all -- --check` 通过；`cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings` 通过
 - ✅ 依赖审计：`cargo audit`（0.23.0，advisory-db 本地镜像）扫描 608 个依赖 —— 0 漏洞、6 条 `unmaintained` 警告（3 条公告 RUSTSEC-2026-0370/0371/0372，涉及 Linux `secret-service` 传递依赖 `zbus_names` / `zvariant` / `zvariant_derive` 的 4.x 与 5.x 两个版本，Windows / macOS 构建不会编译它们）；CI 工作流已写入 `.github/workflows/ci.yml`（未在 GitHub 上实际跑过）
 - ✅ `ssh-cli`：`cargo build -p ssh-cli` 通过；加密私钥口令询问流程用管道输入验证（2 次错误口令提示 `failed to decrypt private key`，第 3 次正确后继续连接）

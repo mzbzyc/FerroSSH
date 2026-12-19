@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, SshError};
-use crate::secrets::account_key;
+use crate::secrets::account_key_for;
 
 const SCHEMA_VERSION: u32 = 1;
 const SESSIONS_FILE: &str = "sessions.json";
@@ -22,7 +22,8 @@ const SESSIONS_FILE: &str = "sessions.json";
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AuthRef {
-    /// 密码存放在系统钥匙串，`entry` 为账户名（默认 `user@host:port`）。
+    /// 密码存放在系统钥匙串，`entry` 为账户名（默认 `user@host:port#<profileId>`；
+    /// 旧版配置中保存的 `user@host:port` 条目继续沿用）。
     Keychain {
         #[serde(default)]
         entry: String,
@@ -89,11 +90,17 @@ pub fn now_unix() -> i64 {
 }
 
 impl SessionProfile {
-    /// 该会话实际使用的钥匙串条目名；`AuthRef::Keychain` 的 `entry` 为空时按 `user@host:port` 生成。
+    /// 该会话实际使用的钥匙串条目名；`AuthRef::Keychain` 的 `entry` 为空时按
+    /// `user@host:port#<profileId>` 生成（不同会话可使用不同密码）。
     pub fn keychain_entry(&self) -> String {
         match &self.auth {
             AuthRef::Keychain { entry } if !entry.trim().is_empty() => entry.trim().to_string(),
-            _ => account_key(self.user.trim(), self.host.trim(), self.port),
+            _ => account_key_for(
+                self.user.trim(),
+                self.host.trim(),
+                self.port,
+                Some(&self.id),
+            ),
         }
     }
 
@@ -130,7 +137,7 @@ impl SessionProfile {
         if let AuthRef::Keychain { entry } = &mut self.auth {
             let trimmed = entry.trim();
             *entry = if trimmed.is_empty() {
-                account_key(&self.user, &self.host, self.port)
+                account_key_for(&self.user, &self.host, self.port, Some(&self.id))
             } else {
                 trimmed.to_string()
             };
@@ -232,15 +239,19 @@ impl SessionStore {
             .map_err(|e| SshError::Session(format!("序列化会话配置失败: {e}")))?;
 
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
+            if !parent.as_os_str().is_empty() {
+                crate::config::ensure_private_dir(parent)?;
+            }
         }
         let tmp = self.path.with_extension("json.tmp");
         std::fs::write(&tmp, json.as_bytes())?;
+        crate::config::restrict_private_file(&tmp);
         // Windows 上 rename 同样会替换已存在的目标文件
         if let Err(e) = std::fs::rename(&tmp, &self.path) {
             let _ = std::fs::remove_file(&tmp);
             return Err(SshError::Io(e));
         }
+        crate::config::restrict_private_file(&self.path);
         Ok(())
     }
 
@@ -323,14 +334,37 @@ mod tests {
         assert!(saved.created_at > 0);
         assert_eq!(
             saved.keychain_entry(),
-            "deploy@10.0.0.10:22",
-            "空 entry 应自动补成 user@host:port"
+            format!("deploy@10.0.0.10:22#{}", saved.id),
+            "空 entry 应自动补成 user@host:port#profileId"
         );
 
         store.save().unwrap();
         let reloaded = SessionStore::load(store.path()).unwrap();
         assert_eq!(reloaded.profiles.len(), 1);
         assert_eq!(reloaded.profiles[0], saved);
+    }
+
+    #[test]
+    fn keychain_entry_is_per_profile_and_keeps_legacy_entry() {
+        let mut store = temp_store("keys");
+        let a = store.upsert(sample("a.example.com")).unwrap();
+        let b = store.upsert(sample("a.example.com")).unwrap();
+        assert_ne!(
+            a.keychain_entry(),
+            b.keychain_entry(),
+            "同主机不同会话应使用不同钥匙串条目"
+        );
+
+        let mut legacy = sample("legacy.example.com");
+        legacy.auth = AuthRef::Keychain {
+            entry: "deploy@legacy.example.com:22".to_string(),
+        };
+        let saved = store.upsert(legacy).unwrap();
+        assert_eq!(
+            saved.keychain_entry(),
+            "deploy@legacy.example.com:22",
+            "旧配置中已保存的条目名必须保持兼容"
+        );
     }
 
     #[test]

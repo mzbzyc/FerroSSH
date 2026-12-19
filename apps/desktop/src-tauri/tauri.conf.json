@@ -34,5 +34,13 @@
       "icons/icon.ico",
       "icons/icon.png"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM5NkI0NjI1Qjc1NUY5QkMKUldTOCtWVzNKVVpyeVdMRTJQNi8vdC8vR2RmRnlMZEtIc0VRb0FuZG5ZM1BvbUlHWWlXTzhtQzYK",
+      "endpoints": [
+        "https://github.com/mzbzyc/FerroSSH/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

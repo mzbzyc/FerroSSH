@@ -8,6 +8,7 @@ import {
   IconEdit,
   IconSettings,
 } from "./Icon";
+import { useI18n } from "../i18n";
 
 interface Props {
   hosts: HostSummary[];
@@ -115,6 +116,7 @@ export function SessionSidebar({
   collapsed,
   onCollapsedChange,
 }: Props) {
+  const { t } = useI18n();
   const [keyword, setKeyword] = useState("");
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
@@ -186,7 +188,7 @@ export function SessionSidebar({
 
   const renderProfile = (profile: SessionProfile) => {
     const lastUsed = profile.lastUsedAt
-      ? ` · 上次连接 ${new Date(profile.lastUsedAt * 1000).toLocaleString()}`
+      ? t("sidebar.lastUsed", { time: new Date(profile.lastUsedAt * 1000).toLocaleString() })
       : "";
     const dot = colorTagColor(profile.colorTag);
     const classes = [
@@ -233,27 +235,33 @@ export function SessionSidebar({
           className="host-item"
           onClick={() => handleProfileClick(profile)}
           onDoubleClick={() => handleProfileDoubleClick(profile)}
-          title={`${profile.name} -> ${profile.user || "-"}@${profile.host}:${profile.port}${lastUsed}（单击编辑/连接，双击直接连接）`}
+          title={t("sidebar.profileTitle", {
+            name: profile.name,
+            user: profile.user || "-",
+            host: profile.host,
+            port: profile.port,
+            lastUsed,
+          })}
         >
           <span className="host-alias">
             {dot && <span className="profile-dot" style={{ background: dot }} />}
             {profile.name}
             {profile.group && <span className="profile-group">{profile.group}</span>}
             {profile.id === mostRecentId && profile.lastUsedAt && (
-              <span className="profile-recent">最近</span>
+              <span className="profile-recent">{t("sidebar.recent")}</span>
             )}
           </span>
           <span className="host-meta">
             {profile.user || "-"}@{profile.host}:{profile.port}
           </span>
           {profile.passwordRequired && (
-            <span className="profile-hint">需补录密码 / 口令</span>
+            <span className="profile-hint">{t("sidebar.passwordRequired")}</span>
           )}
         </button>
         <button
           className="profile-del"
-          title="编辑会话"
-          aria-label={`编辑会话 ${profile.name}`}
+          title={t("sidebar.editProfile")}
+          aria-label={t("sidebar.editProfileLabel", { name: profile.name })}
           onClick={(event) => {
             event.stopPropagation();
             if (clickTimerRef.current !== null) {
@@ -268,8 +276,8 @@ export function SessionSidebar({
         </button>
         <button
           className="profile-del"
-          title="删除会话（不会删除系统钥匙串中的密码）"
-          aria-label={`删除会话 ${profile.name}`}
+          title={t("sidebar.deleteProfile")}
+          aria-label={t("sidebar.deleteProfileLabel", { name: profile.name })}
           onClick={(event) => {
             event.stopPropagation();
             onDeleteProfile(profile.id);
@@ -292,7 +300,7 @@ export function SessionSidebar({
           className="group-header"
           style={{ paddingLeft: 6 + depth * 12 }}
           aria-expanded={!isCollapsed}
-          title={isCollapsed ? "展开分组" : "折叠分组"}
+          title={isCollapsed ? t("sidebar.expandGroup") : t("sidebar.collapseGroup")}
           onClick={() => toggleGroup(node.path)}
         >
           <span className="group-caret">
@@ -319,13 +327,13 @@ export function SessionSidebar({
           <span className="brand-name">FerroSSH</span>
         </div>
         <button className="btn-primary small" onClick={onNew}>
-          新建连接
+          {t("topbar.newConnection")}
         </button>
       </div>
 
       <input
         className="search"
-        placeholder="搜索会话与 ~/.ssh/config 主机"
+        placeholder={t("sidebar.searchPlaceholder")}
         value={keyword}
         onChange={(e) => setKeyword(e.target.value)}
       />
@@ -333,23 +341,23 @@ export function SessionSidebar({
       {importMessage && <div className="sidebar-note">{importMessage}</div>}
 
       <div className="host-list-header">
-        <span>我的会话</span>
+        <span>{t("sidebar.mySessions")}</span>
         <span className="header-actions">
           <button
             className="link-btn"
             onClick={onImportMobaxterm}
             disabled={importing}
-            title="从 MobaXterm.ini 导入会话（不导入密码，首次连接时补录）"
+            title={t("sidebar.importTitle")}
           >
-            {importing ? "导入中…" : "导入"}
+            {importing ? t("common.importing") : t("sidebar.import")}
           </button>
           <button
             className="link-btn"
             onClick={onExport}
             disabled={profiles.length === 0}
-            title="导出为 ssh config 或 MobaXterm 格式（不含密码）"
+            title={t("sidebar.exportTitle")}
           >
-            导出
+            {t("sidebar.export")}
           </button>
         </span>
       </div>
@@ -360,8 +368,8 @@ export function SessionSidebar({
         {filteredProfiles.length === 0 && !profilesError && (
           <div className="host-empty">
             {profiles.length === 0
-              ? "还没有保存的会话。可点「导入 MobaXterm」，或在连接时勾选「保存为会话」。"
-              : "没有匹配的会话。"}
+              ? t("sidebar.noProfiles")
+              : t("sidebar.noMatchedProfiles")}
           </div>
         )}
         {kw
@@ -371,9 +379,9 @@ export function SessionSidebar({
       </div>
 
       <div className="host-list-header">
-        <span>SSH 配置</span>
-        <button className="link-btn" onClick={onRefresh} title="重新读取 ~/.ssh/config">
-          刷新
+        <span>{t("sidebar.sshConfig")}</span>
+        <button className="link-btn" onClick={onRefresh} title={t("sidebar.refreshTitle")}>
+          {t("common.refresh")}
         </button>
       </div>
 
@@ -383,8 +391,8 @@ export function SessionSidebar({
         {filteredHosts.length === 0 && !error && (
           <div className="host-empty">
             {hosts.length === 0
-              ? "~/.ssh/config 里还没有 Host 条目，点击「新建连接」手动添加。"
-              : "没有匹配的主机。"}
+              ? t("sidebar.noHosts")
+              : t("sidebar.noMatchedHosts")}
           </div>
         )}
         {filteredHosts.map((host) => (
@@ -407,9 +415,9 @@ export function SessionSidebar({
           type="button"
           className="link-btn sidebar-settings"
           onClick={onOpenSettings}
-          title="主题、终端配色、下载与 SFTP 选项"
+          title={t("sidebar.settingsTitle")}
         >
-          <IconSettings size={13} /> 设置
+          <IconSettings size={13} /> {t("sidebar.settings")}
         </button>
         <span className="sidebar-version">FerroSSH 0.1.0</span>
       </div>

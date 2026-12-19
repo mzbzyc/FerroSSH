@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { t } from "../i18n";
 
 interface Props {
   children: ReactNode;
@@ -30,15 +31,15 @@ export class ErrorBoundary extends Component<Props, State> {
     if (!this.state.error) return this.props.children;
     return (
       <div className="error-fallback" role="alert">
-        <h2>界面渲染出错</h2>
+        <h2>{t("error.title")}</h2>
         <p className="error-fallback-msg">
           {this.state.error.message || String(this.state.error)}
         </p>
         <p className="muted">
-          已连接的会话可能仍在后台运行；点击「重试」可恢复界面，若持续出错请重启应用。
+          {t("error.desc")}
         </p>
         <button type="button" className="btn-primary" onClick={this.reset}>
-          重试
+          {t("common.retry")}
         </button>
       </div>
     );

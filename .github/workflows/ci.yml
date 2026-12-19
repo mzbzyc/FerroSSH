@@ -104,3 +104,58 @@ jobs:
       # 许可证白名单、来源限制、禁止通配版本、重复版本提示与安全公告（见根目录 deny.toml）
       - name: cargo deny check
         run: cargo deny check
+
+  # U30：macOS / Linux / Windows 打包冒烟（验证 tauri build 能产出安装包）
+  bundle:
+    name: Bundle smoke / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            bundles: deb
+          - os: macos-latest
+            bundles: app
+          - os: windows-latest
+            bundles: nsis
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev \
+            build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Build bundle (smoke)
+        working-directory: apps/desktop
+        run: npm run tauri build -- --bundles ${{ matrix.bundles }}
+
+      - name: List bundle artifacts
+        shell: bash
+        run: find target/release/bundle -maxdepth 3 -type f | sort
+
+      - name: Upload bundle artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.os }}
+          path: target/release/bundle/
+          if-no-files-found: error
+          retention-days: 7

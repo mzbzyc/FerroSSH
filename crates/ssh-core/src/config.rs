@@ -221,6 +221,39 @@ pub fn config_dir() -> PathBuf {
         .join(".ferrossh")
 }
 
+/// 创建配置目录并在 Unix 上收紧权限为 `0700`（目录含主机、用户名等敏感信息）。
+pub fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    restrict_private_dir(path);
+    Ok(())
+}
+
+/// 在 Unix 上把已存在的目录权限收紧为 `0700`；其他平台为空操作。
+pub fn restrict_private_dir(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+/// 在 Unix 上把配置文件权限收紧为 `0600`（仅当前用户可读写）；其他平台为空操作。
+pub fn restrict_private_file(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
 fn strip_comment(line: &str) -> &str {
     match line.find('#') {
         Some(idx) => &line[..idx],
@@ -359,5 +392,31 @@ Host *
     fn host_aliases_skip_wildcards() {
         let cfg = SshConfig::parse(SAMPLE);
         assert_eq!(cfg.host_aliases(), vec!["web-prod".to_string()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_dir_and_file_permissions_are_restricted() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "FerroSSH-private-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let nested = dir.join("nested");
+        ensure_private_dir(&nested).unwrap();
+        let mode = std::fs::metadata(&nested).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+
+        let file = nested.join("settings.json");
+        std::fs::write(&file, "{}").unwrap();
+        restrict_private_file(&file);
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

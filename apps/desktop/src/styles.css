@@ -3036,6 +3036,27 @@ button {
   gap: 6px;
 }
 
+.settings-update {
+  gap: 8px;
+}
+
+.settings-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.settings-update-msg {
+  flex-basis: 100%;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.settings-update-msg.error {
+  color: var(--danger);
+}
+
 .settings-note {
   font-size: var(--fs-xs);
   color: var(--muted);

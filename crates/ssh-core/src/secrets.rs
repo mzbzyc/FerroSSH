@@ -13,9 +13,21 @@ use crate::error::{Result, SshError};
 
 const SERVICE: &str = "FerroSSH";
 
-/// 生成钥匙串条目的账户名：`user@host:port`。
+/// 生成钥匙串条目的账户名：`user@host:port`（无会话配置的手动连接 / 旧版配置）。
 pub fn account_key(user: &str, host: &str, port: u16) -> String {
     format!("{user}@{host}:{port}")
+}
+
+/// 生成带会话 id 的钥匙串条目账户名：`user@host:port#<profileId>`。
+///
+/// 同一主机可以保存多条会话配置，各自使用独立密码；`profile_id` 为空时回退旧格式
+/// `user@host:port`，保持与历史版本的兼容。
+pub fn account_key_for(user: &str, host: &str, port: u16, profile_id: Option<&str>) -> String {
+    let base = account_key(user, host, port);
+    match profile_id.map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => format!("{base}#{id}"),
+        None => base,
+    }
 }
 
 /// 保存密码（覆盖旧值）。
@@ -47,4 +59,29 @@ pub fn delete_password(account: &str) -> Result<()> {
 
 fn entry(account: &str) -> Result<keyring::Entry> {
     keyring::Entry::new(SERVICE, account).map_err(|e| SshError::Secret(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_key_includes_profile_id_and_falls_back_to_legacy() {
+        assert_eq!(
+            account_key("deploy", "10.0.0.10", 22),
+            "deploy@10.0.0.10:22"
+        );
+        assert_eq!(
+            account_key_for("deploy", "10.0.0.10", 22, Some("profile-1")),
+            "deploy@10.0.0.10:22#profile-1"
+        );
+        assert_eq!(
+            account_key_for("deploy", "10.0.0.10", 22, None),
+            "deploy@10.0.0.10:22"
+        );
+        assert_eq!(
+            account_key_for("deploy", "10.0.0.10", 22, Some("  ")),
+            "deploy@10.0.0.10:22"
+        );
+    }
 }

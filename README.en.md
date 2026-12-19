@@ -44,7 +44,7 @@ $env:Path = "D:\rust\cargo\bin;D:\tools\mingw64\bin;" + $env:Path
 git clone https://github.com/mzbzyc/FerroSSH.git
 cd FerroSSH
 
-cargo test                # ssh-core: 41 unit tests (config 6 + known_hosts 4 + jump 5 + profiles 6 + import 4 + export 2 + sftp 2 + appconfig 12) + 9 end-to-end integration tests
+cargo test                # ssh-core: 46 unit tests (config / known_hosts / jump / profiles / secrets / import / export / sftp / appconfig) + 9 end-to-end integration tests
 
 cargo run -p ssh-cli -- list
 cargo run -p ssh-cli -- exec <alias-or-host> -- "uname -a"
@@ -61,8 +61,11 @@ cargo run -p ssh-cli -- forward <alias-or-host> -R 127.0.0.1:9000:127.0.0.1:22
 cargo run -p ssh-cli -- --jump bastion exec <alias-or-host> -- "uname -a"
 
 # Enhanced authentication: encrypted key passphrase / ssh-agent
-cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519 --passphrase '***' exec <alias-or-host> -- "id"
-cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519_encrypted shell <alias-or-host>   # prompts interactively (no echo, up to 3 attempts) when --passphrase is omitted
+# To keep plaintext credentials out of the process list and shell history, --password / --passphrase are disabled by default; use environment variables or interactive input
+FERROSSH_PASSPHRASE='***' cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519 exec <alias-or-host> -- "id"
+FERROSSH_PASSWORD='***' cargo run -p ssh-cli -- exec <alias-or-host> -- "id"
+cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519_encrypted shell <alias-or-host>   # prompts interactively (no echo, up to 3 attempts) when no passphrase is given
+cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519 --passphrase '***' --insecure exec <alias-or-host> -- "id"  # pass on the command line only with --insecure
 cargo run -p ssh-cli -- --agent exec <alias-or-host> -- "uname -a"              # auto-detects SSH_AUTH_SOCK / OpenSSH pipe / Pageant
 cargo run -p ssh-cli -- --agent-sock '\\.\pipe\openssh-ssh-agent' exec <alias-or-host> -- "id"
 
@@ -77,13 +80,13 @@ cargo run -p ssh-cli -- sessions export --format ssh-config --output ./ssh_confi
 cargo run -p ssh-cli -- sessions export --format mobaxterm --output ./MobaXterm.ini # export MobaXterm bookmarks
 ```
 
-Common options (accepted before or after the subcommand): `--user`, `--port` / `-p`, `--identity` / `-i`, `--password`, `--passphrase`, `--agent`, `--agent-sock`, `--save-password`, `--insecure` (skip host key verification, testing only), `--config`, `--jump`, `--sessions-file`.
+Common options (accepted before or after the subcommand): `--user`, `--port` / `-p`, `--identity` / `-i`, `--password` / `--passphrase` (disabled by default, require `--insecure`; prefer `FERROSSH_PASSWORD` / `FERROSSH_PASSPHRASE`, interactive or piped input), `--agent`, `--agent-sock`, `--save-password`, `--insecure` (skip host key verification, testing only; also allows plaintext CLI credentials), `--config`, `--jump`, `--sessions-file`.
 
 > In Git Bash, passing remote absolute paths (e.g. `/etc`) to a native exe is rewritten by MSYS into Windows paths; prefix with `MSYS_NO_PATHCONV=1`, and write local paths in Windows form such as `D:/temp/x.bin`.
 
 Authentication order: `--agent` / `--agent-sock` > `--identity` private key > first existing `IdentityFile` in ssh config > `--password` > password saved in keychain > interactive prompt.
 
-Security note: `--passphrase` appears in the process command line; interactive input (no echo) is safer. Passwords and key passphrases are echoed as `*` in the terminal (falls back to plain read when raw mode is unavailable).
+Security note: `--password` / `--passphrase` appear in the process command line, so they are disabled by default. Use `FERROSSH_PASSWORD` / `FERROSSH_PASSPHRASE`, interactive input or piped input; if you really need CLI arguments, add `--insecure`. Passwords and key passphrases are echoed as `*` in the terminal (falls back to plain read when raw mode is unavailable).
 
 ### 2. Desktop app (requires Rust + Node 20+; WebView2 on Windows)
 
@@ -96,6 +99,10 @@ npm run tauri build      # build installers (Windows: NSIS .exe installer + MSI)
 # Compile the release executable only (no installer bundle), then build the portable zip
 npm run tauri build -- --no-bundle
 (cd ../.. && bash scripts/package-portable.sh)   # produces dist-portable/FerroSSH-<version>-windows-x64-portable.zip
+
+# macOS / Linux packages (deb / AppImage / rpm / .app zip / .dmg + SHA256SUMS)
+bash scripts/package-macos.sh
+bash scripts/package-linux.sh
 ```
 
 > Frontend-only checks: `npm run build` (`tsc` type check + `vite build`), `npm test` (vitest). Regenerate icons: `node scripts/gen-icons.mjs`.
@@ -112,14 +119,14 @@ npm run tauri build -- --no-bundle
 4. Fingerprint mismatch → returns `ConnectError::HostKeyMismatch { expected, actual }`, blocks immediately, and never sends the password.
 5. CLI behaves consistently: prompts `[y/N]` on first connection.
 
-known_hosts format (one entry per line): `<host>:<port> SHA256:<base64>` at `~/.ferrossh/known_hosts`.
+FerroSSH's own file (one entry per line): `<host>:<port> SHA256:<base64>` at `~/.ferrossh/known_hosts` (directory 0700, file 0600 on Unix). Verification also reads the system `~/.ssh/known_hosts` **read-only**: supports `host` / `[host]:port`, comma-separated host lists, `|1|` hashed host names (HMAC-SHA1) and `*` / `?` wildcards; `@revoked` entries reject immediately and `@cert-authority` lines are ignored. Writes always go to the FerroSSH file only and never modify the system file.
 
 ### Credential storage
 
-- The desktop connect dialog's "Save password to system keychain" stores credentials after successful authentication (Windows Credential Manager / macOS Keychain / Linux Secret Service) under `(service="FerroSSH", account="user@host:port")`.
+- The desktop connect dialog's "Save password to system keychain" stores credentials after successful authentication (Windows Credential Manager / macOS Keychain / Linux Secret Service) under `(service="FerroSSH", account="user@host:port#<profileId>")` (different sessions for the same host can store different passwords; manual connections without a profile fall back to the legacy key `user@host:port`).
 - When the password field is left blank, saved passwords in the keychain are tried automatically.
 - Passwords are wrapped in `zeroize::Zeroizing<String>` and cleared when they go out of scope.
-- `ssh_forget_password(user, host, port)` removes a saved password.
+- `ssh_forget_password(user, host, port, profileId?)` removes a saved password (with a profileId it deletes that session's entry).
 
 ### Private key passphrase and ssh-agent
 
@@ -128,7 +135,7 @@ known_hosts format (one entry per line): `<host>:<port> SHA256:<base64>` at `~/.
 - Error distinction: `SshError::PrivateKeyEncrypted { path }` (passphrase needed but missing) / `SshError::PrivateKeyDecrypt { path, reason }` (wrong passphrase) / `SshError::Key` (other, e.g. missing file).
 - `ssh_core::private_key_needs_passphrase(path)` probes before connecting; `ssh_core::unlock_private_key(path, passphrase)` validates locally without sending network packets.
 - The desktop connect dialog has a "Key passphrase" field; the backend maps errors to clear messages.
-- When the CLI is given an encrypted key without `--passphrase`, it prompts interactively (echoes `*` in raw mode) and allows up to 3 attempts after local unlock failures.
+- When the CLI is given an encrypted key without a passphrase (via `FERROSSH_PASSPHRASE` or interactive prompt), it prompts interactively (echoes `*` in raw mode) and allows up to 3 attempts after local unlock failures.
 
 **ssh-agent**
 - `Auth::Agent { sock: Option<PathBuf> }`: when `sock` is `None`, auto-detects — `SSH_AUTH_SOCK` on Unix; on Windows tries the named pipe from `SSH_AUTH_SOCK` → OpenSSH default pipe `\\.\pipe\openssh-ssh-agent` → PuTTY Pageant.
@@ -338,10 +345,16 @@ apps/desktop/
 ├── index.html
 ├── scripts/gen-icons.mjs          # Pure Node PNG/ICO icon generator
 ├── src/
-│   ├── main.tsx / App.tsx         # Tabs (restore placeholders / rename / pin / drag / overflow / Ctrl+Tab), session state, TOFU retry, split / broadcast / snippets / forward, session management, file-based config loading and hot reload, command registry (38 commands) and global shortcuts, workspaces and login tasks, notification center, sidebar width drag, CLI args (connect target / --workspace)
+│   ├── main.tsx / App.tsx         # App container (1167 lines): tabs state, TOFU retry, split / broadcast / forward, file-based config and language switching, command registry (38 commands) and global shortcuts, notification center, sidebar width drag, silent startup update check
+│   ├── appCommands.ts             # Command registry shared by the palette / shortcuts (titles and categories via i18n)
+│   ├── appTypes.ts                # Shared app types (PendingHostKey / MenuKind / ConnectResult / Notification / PromptState)
+│   ├── i18n.ts                    # i18n runtime (t interpolation, language resolution / switching / subscription, useI18n)
+│   ├── locales/                   # zh-CN.ts (source language, MessageKey type) and en-US.ts (keys checked at compile time)
+│   ├── updater.ts                 # Tauri updater wrapper (check / download and install / relaunch)
+│   ├── hooks/                     # useConfigFiles (config load / hot reload / debounced save / theme import) / useProfiles / useTasks / useWorkspaces
 │   ├── api.ts                     # invoke / listen wrappers, base64 helpers, error normalization
 │   ├── config.ts                  # Config file types (ThemeFile / Keybinding / TaskDef / Workspace* / UiState / ConfigSnapshot), config_* wrappers, legacy localStorage migration reads
-│   ├── settings.ts                # Settings model / normalization, theme resolution, CSS variables and custom themes, terminal schemes, download and SFTP options
+│   ├── settings.ts                # Settings model / normalization (including interface language), theme resolution, CSS variables and custom themes, terminal schemes, download and SFTP options
 │   ├── keybindings.ts             # Default keybindings, combo normalization, when evaluation, context detection and matching, conflict helpers
 │   ├── fuzzy.ts                   # Subsequence fuzzy scoring (command palette / quick open)
 │   ├── colors.ts                  # Session color tag palette
@@ -352,7 +365,7 @@ apps/desktop/
 │   ├── downloadTree.ts            # Recursive download pure logic (remote tree expansion, local dir creation list, per-dir conflicts)
 │   ├── appModel.ts                # App-level pure model (Tab / session restore / sorting / form sanitization / config normalization / clamping)
 │   ├── sessionBus.ts              # Session event bus: single global listener for ssh://data / ssh://closed / ssh://cwd dispatched by sessionId
-│   ├── *.test.ts                  # vitest unit tests (cwd / fuzzy / keybindings / settings / colors / appModel / sftpSort / transferQueue / uploadTree / downloadTree, 72 tests)
+│   ├── *.test.ts                  # vitest unit tests (cwd / fuzzy / keybindings / settings / colors / appModel / sftpSort / transferQueue / uploadTree / downloadTree / i18n, 77 tests)
 │   ├── types.ts                   # HostSummary / ConnectRequest / ConnectError / Sftp* / LocalListing / CwdEvent / OpenTarget / Forward* / Snippet / SessionProfile / AuthRef / ImportSummary / ExportFormat
 │   ├── styles.css                 # Dark / light theme variables + all component styles
 │   └── components/
@@ -360,7 +373,10 @@ apps/desktop/
 │       ├── ConnectDialog.tsx      # Host / port / user / group / color tag / password / key / key passphrase / ssh-agent / jump host / save password / save as session / save changes
 │       ├── ExportDialog.tsx       # Export sessions (ssh config / MobaXterm)
 │       ├── HostKeyDialog.tsx      # First-connect fingerprint confirmation
-│       ├── SettingsDialog.tsx     # Settings dialog (left category nav / cross-category search / appearance and custom theme import/delete / terminal font family and line height / SFTP conflict policy and rate limit / config links and reload / per-item reset)
+│       ├── TopBar.tsx             # Tab bar / toolbar groups / split and snippet menus / tab context and all-tabs menus / rename and drag
+│       ├── StatusBar.tsx          # Connection status / fingerprint popover / broadcast and transfer badges / theme / config / notification center
+│       ├── TerminalArea.tsx       # Terminal rendering, draggable split divider, restored-tab placeholder and empty state
+│       ├── SettingsDialog.tsx     # Settings dialog (left category nav / cross-category search / appearance, interface language and custom theme import/delete / terminal font family and line height / SFTP conflict policy and rate limit / config links and reload / software update check and install / per-item reset)
 │       ├── KeybindingsDialog.tsx  # Keyboard shortcuts (search / record / conflict highlight and one-click replace / show defaults / reset / open keybindings.json)
 │       ├── CommandPalette.tsx     # Command palette (categories / fuzzy search / recent / disabled items)
 │       ├── QuickOpen.tsx          # Quick open (sessions / ssh config hosts / user@host direct)
@@ -374,10 +390,10 @@ apps/desktop/
 │       ├── ForwardDialog.tsx      # Port forwarding manager (-L / -R / -D start, list, stop)
 │       └── SftpPanel.tsx          # Remote/local file panel (breadcrumbs + Ctrl+L path input / dual-pane local context menu and multi-select / batch recursive delete / recursive directory upload and download / favorites / type icons and column sorting / permission and time columns / hidden files / direct download / dual-pane / follow pause-resume / cd here / bottom transfer center: serial queue, progress summary, retry and clear, cancel and rate limit / conflict confirmation dialog and policies)
 └── src-tauri/
-    ├── tauri.conf.json            # Window 1280x800, CSP, icons
-    ├── capabilities/default.json  # core:default + dialog:default
+    ├── tauri.conf.json            # Window 1280x800, CSP, icons, plugins.updater (placeholder pubkey + GitHub Releases latest.json endpoint)
+    ├── capabilities/default.json  # core:default + dialog:default + updater:default + process:default
     ├── icons/                     # Generated
-    └── src/{main,lib}.rs          # 42 commands + 7 events + pump_shell background pump + single-instance plugin (disable with FERROSSH_NO_SINGLE_INSTANCE) + config watcher thread + CLI argument parsing (connect target / --workspace)
+    └── src/                       # lib.rs entry (plugin registration / setup / invoke_handler) + state.rs (AppState) + commands/{ssh,sftp,forward,local,profile,config,launch}.rs (42 commands, 7 events, pump_shell pump, single instance, config watcher, launch args)
 ```
 
 ### IPC Protocol
@@ -434,7 +450,7 @@ apps/desktop/
 
 ## CI and Dependency Security Audit
 
-`.github/workflows/ci.yml` contains four jobs:
+`.github/workflows/ci.yml` contains five jobs:
 
 | Job | Content |
 |---|---|
@@ -442,6 +458,9 @@ apps/desktop/
 | `frontend` | `npm ci` + `npm test` + `npm run build` (tsc + vite) |
 | `audit` | Installs `cargo-audit` and runs `cargo audit`, failing on RUSTSEC vulnerabilities |
 | `deny` | Installs `cargo-deny` and runs `cargo deny check` (license allowlist, sources, wildcard versions, advisories; `deny.toml` ignores 3 unmaintained advisories of Linux secret-service transitive dependencies) |
+| `bundle` (ubuntu-22.04 / macos-latest / windows-latest matrix) | U30 bundle smoke: runs `npm run tauri build -- --bundles deb` / `app` / `nsis`, lists and uploads the `target/release/bundle/` artifacts (kept 7 days) |
+
+`.github/workflows/release.yml` runs on `v*` tags: builds all three platforms (macOS as a universal binary) and creates a draft GitHub Release; it generates an `apps/desktop/src-tauri/release.conf.json` overlay from Secrets (enables `createUpdaterArtifacts` and attaches `latest.json` when `TAURI_SIGNING_PRIVATE_KEY` is set; writes the certificate thumbprint when `WINDOWS_CERTIFICATE` is set). See [`docs/release.md`](docs/release.md) for signing, updater keys and the full Secrets list.
 
 Local execution (when GitHub access is limited, use the advisory-db mirror on gitcode cloned to `D:/rust/advisory-db`):
 
@@ -461,18 +480,15 @@ Dependency policy check: `bash scripts/deny.sh` (equivalent to `cargo deny check
 - `npm run tauri build -- --no-bundle` compiles the release executable only; then `bash scripts/package-portable.sh` produces `dist-portable/FerroSSH-<version>-windows-x64-portable.zip` (unzip and run `ferrossh-desktop.exe`; requires the system WebView2 Runtime).
 - The local toolchain uses `x86_64-pc-windows-gnu`; artifacts are under `target/release/` at the workspace root.
 
-### Code signing (to be integrated; requires a certificate)
+### Code signing and auto-update
 
-1. Prepare an Authenticode certificate (OV / EV, `.pfx` or imported into the current user certificate store).
-2. Configure `tauri.conf.json` → `bundle.windows` with `certificateThumbprint`, `digestAlgorithm: "sha256"`, `timestampUrl: "http://timestamp.digicert.com"`; inject the certificate via CI secrets.
-3. `npm run tauri build` signs the exe and installers automatically (`Get-AuthenticodeSignature` verifies the result).
+Signing configuration and the CI secret flow are wired up; see [`docs/release.md`](docs/release.md) (Chinese) for the complete steps:
 
-### Auto-update (to be integrated; requires a release server)
-
-1. Generate updater signing keys: `npm run tauri signer generate -- -w ~/.tauri/FerroSSH.key`, put the public key into `tauri.conf.json` → `plugins.updater.pubkey`.
-2. Add `tauri-plugin-updater` (`.plugin(tauri_plugin_updater::Builder::new().build())`, add `updater:default` to capabilities) and configure `plugins.updater.endpoints: ["https://<release-host>/FerroSSH/latest.json"]`.
-3. Set `TAURI_SIGNING_PRIVATE_KEY` (with `bundle.createUpdaterArtifacts: true`) during release to generate `.sig` and `latest.json` and upload them to the endpoints.
-4. Do not enable `createUpdaterArtifacts` before a release server is configured, or builds will fail.
+- **Windows Authenticode**: set GitHub Secrets `WINDOWS_CERTIFICATE` (base64 of the pfx) and `WINDOWS_CERTIFICATE_PASSWORD`; `release.yml` imports the certificate and writes its thumbprint into the `release.conf.json` overlay (`certificateThumbprint` / `digestAlgorithm: sha256` / `timestampUrl`). The base config has no hardcoded certificate and falls back to unsigned builds when secrets are absent.
+- **macOS signing and notarization**: set `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`; `tauri-action` signs and notarizes automatically.
+- **Tauri updater**: `tauri-plugin-updater` / `tauri-plugin-process` are registered on the Rust side and `capabilities/default.json` grants `updater:default` and `process:default`. `tauri.conf.json` → `plugins.updater` contains a placeholder public key and the endpoint `https://github.com/mzbzyc/FerroSSH/releases/latest/download/latest.json`. `src/updater.ts` wraps check / download-and-install / relaunch; the app silently checks 4 seconds after startup (notifying only when an update exists), and Settings → Configuration → Software update offers manual check and install.
+- **Publishing updates**: generate a key pair with `npx tauri signer generate`, replace the public key in `tauri.conf.json`, and store the private key and password as `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Pushing a `v*` tag makes `release.yml` produce signed updater artifacts and `latest.json` in a draft Release.
+- **Local packaging scripts**: Windows `scripts/package-portable.sh`, macOS `scripts/package-macos.sh`, Linux `scripts/package-linux.sh` (each generates `SHA256SUMS`).
 
 ## Current Limitations
 
@@ -492,15 +508,16 @@ Dependency policy check: `bash scripts/deny.sh` (equivalent to `cargo deny check
 - Login tasks run once automatically after the shell is ready (writes `commands` after `delayMs`, without waiting for completion), text commands only; `tasks.json` edits require hot reload before connecting.
 - Notification center entries live in memory (up to 50), cleared on restart; toasts dismiss after 4.5s.
 - Old localStorage data is migrated to config files and cleared on first launch (downgrading loses these settings).
-- Auto-update (Tauri updater) and installer code signing (Authenticode) are not integrated yet: they require a release server and a code signing certificate (see `docs/mvp-plan.md`).
+- Auto-update (Tauri updater) is wired up, but `plugins.updater.pubkey` in the repo is a placeholder and the endpoint is a GitHub Releases URL: replace it with your real public key and publish `latest.json` in a Release before shipping. Windows / macOS installer signing only takes effect after the corresponding CI secrets are configured (see `docs/release.md`).
+- i18n covers menus, toolbar, status bar, sidebar, all dialogs, command palette and notifications; strings inside `SftpPanel` (~150) are not extracted yet, so that panel remains Chinese when the UI language is English.
 
 ## Verification Status
 
-- ✅ Frontend: `npm install` + `npm run build` (tsc + vite) pass locally (82 modules); `npm test` (vitest) 72 unit tests pass (cwd 8 + fuzzy 4 + keybindings 12 + settings 13 + colors 2 + appModel 15 + sftpSort 4 + transferQueue 6 + uploadTree 4 + downloadTree 4).
-- ✅ Full Rust verification (with a temporary Rust 1.100.1 GNU toolchain and MinGW-w64 gcc 16.2.0 installed): `cargo test -p ssh-core` passes 41 unit tests + 9 end-to-end integration tests (including the new `transfer_control_tracks_cancel_flag`); `cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings` passes; `cargo fmt --all -- --check` passes; `cargo check -p ferrossh-desktop` and the release build pass.
-- ✅ Rebuilt packages (`npm run tauri build`, `x86_64-pc-windows-gnu`): `target/release/ferrossh-desktop.exe` (34 MB), NSIS `FerroSSH_0.1.0_x64-setup.exe` (6.58 MiB), MSI `FerroSSH_0.1.0_x64_en-US.msi` (9.98 MiB), portable zip `dist-portable/FerroSSH-0.1.0-windows-x64-portable.zip` (9.7 MB).
+- ✅ Frontend: `npm install` + `npm run build` (tsc + vite) pass locally (93 modules); `npm test` (vitest) 77 unit tests pass (cwd 8 + fuzzy 4 + keybindings 12 + settings 14 + colors 2 + appModel 15 + sftpSort 4 + transferQueue 6 + uploadTree 4 + downloadTree 4 + i18n 4).
+- ✅ Full Rust verification (with a temporary Rust 1.100.1 GNU toolchain and MinGW-w64 gcc 16.2.0 installed): `cargo test -p ssh-core` passes 46 unit tests + 9 end-to-end integration tests (including the new D6/D7/D8 tests for OpenSSH known_hosts read-only parsing, per-profile keychain keys and directory permissions); `cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings` and `cargo clippy -p ferrossh-desktop -- -D warnings` pass; `cargo fmt --all -- --check` passes; `cargo check -p ferrossh-desktop` and the release build pass.
+- ✅ Rebuilt packages (`npm run tauri build`, `x86_64-pc-windows-gnu`, now with updater / process plugins, ~2 min 18 s): `target/release/ferrossh-desktop.exe` (40.1 MB), NSIS `FerroSSH_0.1.0_x64-setup.exe` (7.68 MiB), MSI `FerroSSH_0.1.0_x64_en-US.msi` (11.67 MiB), portable zip `dist-portable/FerroSSH-0.1.0-windows-x64-portable.zip` (11.3 MiB).
 - ✅ Icons: `node scripts/gen-icons.mjs` generated and checked.
-- ✅ `ssh-core`: `cargo test` passes — 41 unit tests (config 6 + known_hosts 4 + jump 5 + profiles 6 + MobaXterm import 4 + export 2 + SFTP error mapping and transfer control 2 + appconfig 12) + 9 end-to-end integration tests (`crates/ssh-core/tests/e2e.rs`, in-process russh server covering TOFU unknown/trust/match/tamper rejection, wrong password rejection, exec, interactive shell, local forwarding `-L`, dynamic SOCKS5 `-D`, jump host with two-hop fingerprints, encrypted keys (missing / wrong / correct passphrase) and public key auth, in-process ssh-agent (Windows named pipe / Unix socket), empty and unreachable agent errors).
+- ✅ `ssh-core`: `cargo test` passes — 46 unit tests (appconfig 12 + config 6, plus 1 Unix-only permission test + export 2 + MobaXterm import 4 + jump 5 + known_hosts 7, including OpenSSH read-only parsing / hashed host names / `@revoked` rejection + profiles 7, including per-profile keychain keys and legacy fallback + secrets 1 + SFTP 2) + 9 end-to-end integration tests (`crates/ssh-core/tests/e2e.rs`, in-process russh server covering TOFU unknown/trust/match/tamper rejection, wrong password rejection, exec, interactive shell, local forwarding `-L`, dynamic SOCKS5 `-D`, jump host with two-hop fingerprints, encrypted keys (missing / wrong / correct passphrase) and public key auth, in-process ssh-agent (Windows named pipe / Unix socket), empty and unreachable agent errors).
 - ✅ Formatting and static checks: `cargo fmt --all -- --check` passes; `cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings` passes.
 - ✅ Dependency audit: `cargo audit` (0.23.0, local advisory-db mirror) scanned 608 dependencies — 0 vulnerabilities, 6 `unmaintained` warnings; CI workflow committed to `.github/workflows/ci.yml` (not yet executed on GitHub).
 - ✅ `ssh-cli`: `cargo build -p ssh-cli` passes; passphrase prompt flow verified via piped input.
@@ -509,7 +526,7 @@ Dependency policy check: `bash scripts/deny.sh` (equivalent to `cargo deny check
 - ✅ Desktop end-to-end (CDP-driven real WebView2) across M4–M11: connect dialog controls, encrypted key and agent errors, password connect, SFTP double-click interaction, terminal directory following (`cd`, OSC 7, backend watcher, manual pause/resume), themes and settings, sidebar groups / drag / color tags, dual-pane SFTP, recursive delete confirmation, direct download, local upload, "cd here", restart restore placeholders, single-instance CLI forwarding, custom themes, command palette (38 commands), quick open, keybinding recording and conflicts, tabs rename / pin / drag / overflow / Ctrl+Tab, workspaces, login tasks, notifications, draggable sidebar splitter — all passing with zero JS errors.
 - ✅ Packaging (previous builds, `npm run tauri build`, `x86_64-pc-windows-gnu`): `target/release/ferrossh-desktop.exe` (~34.4 MB), NSIS `FerroSSH_0.1.0_x64-setup.exe` (~6.5 MiB), MSI `FerroSSH_0.1.0_x64_en-US.msi` (~9.9 MiB), portable zip `dist-portable/FerroSSH-0.1.0-windows-x64-portable.zip` (~10 MB).
 - ✅ Dependency policy: `bash scripts/deny.sh` passes (`advisories ok, bans ok, licenses ok, sources ok`).
-- ⚠️ Not done: installer double-click / silent install test (to avoid changing the local system); code signing and auto-update are not integrated (see "Packaging and Release").
+- ⚠️ Not done: installer double-click / silent install test (to avoid changing the local system); CI bundle/release workflows have not been executed on GitHub yet; real code signing requires the maintainer's certificates and a real updater key pair (see `docs/release.md`).
 
 ## License
 

@@ -11,7 +11,8 @@
 //!   cargo run -p ssh-cli -- --jump bastion exec web-prod -- "uname -a"
 //!   cargo run -p ssh-cli -- forward web-prod -L 8080:127.0.0.1:80 -D 1080
 //!   cargo run -p ssh-cli -- --agent exec web-prod -- "uname -a"
-//!   cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519 --passphrase '***' shell web-prod
+//!   FERROSSH_PASSPHRASE='***' cargo run -p ssh-cli -- -i ~/.ssh/id_ed25519 shell web-prod
+//!   FERROSSH_PASSWORD='***' cargo run -p ssh-cli -- exec web-prod -- "uname -a"
 //!   cargo run -p ssh-cli -- sessions list
 //!   cargo run -p ssh-cli -- sessions import-mobaxterm /path/to/MobaXterm.ini
 //!   cargo run -p ssh-cli -- sessions export --format ssh-config --output ./ssh_config
@@ -45,11 +46,13 @@ struct Cli {
     #[arg(long, short = 'i', global = true)]
     identity: Option<PathBuf>,
 
-    /// 密码认证；不传则依次尝试钥匙串已保存密码、交互式询问
+    /// 密码认证（默认禁用命令行明文，改用 FERROSSH_PASSWORD 环境变量或交互输入；
+    /// 确需在命令行传参必须同时加 --insecure）
     #[arg(long, global = true)]
     password: Option<String>,
 
-    /// 私钥口令（仅加密私钥需要；不传且私钥已加密时会交互式询问，不回显）
+    /// 私钥口令（默认禁用命令行明文，改用 FERROSSH_PASSPHRASE 环境变量或交互输入；
+    /// 确需在命令行传参必须同时加 --insecure）
     #[arg(long, global = true)]
     passphrase: Option<String>,
 
@@ -171,6 +174,16 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
+
+    // 命令行明文密码会出现在进程列表与 shell 历史中：默认禁用，--insecure 时才允许
+    if !cli.insecure && (cli.password.is_some() || cli.passphrase.is_some()) {
+        return Err(
+            "为避免明文凭据出现在进程列表与 shell 历史中，--password / --passphrase 默认禁用；\
+             请改用环境变量 FERROSSH_PASSWORD / FERROSSH_PASSPHRASE、交互式输入或管道输入，\
+             确需在命令行传参请同时加 --insecure"
+                .into(),
+        );
+    }
 
     match &cli.command {
         Command::List => {
@@ -440,7 +453,15 @@ async fn connect(cli: &Cli, host: &str) -> Result<SshSession, Box<dyn std::error
 
     let account = ssh_core::account_key(&user, &target.hostname, target.port);
 
-    // 认证方式优先级：--agent > 私钥 > --password > 钥匙串已保存密码 > 交互式询问
+    // 凭据来源：环境变量优先于交互输入；命令行明文仅在 --insecure 时允许（run() 已校验）
+    let env_password = std::env::var("FERROSSH_PASSWORD")
+        .ok()
+        .filter(|p| !p.is_empty());
+    let env_passphrase = std::env::var("FERROSSH_PASSPHRASE")
+        .ok()
+        .filter(|p| !p.is_empty());
+
+    // 认证方式优先级：--agent > 私钥 > --password / FERROSSH_PASSWORD > 钥匙串已保存密码 > 交互式询问
     let mut password_for_save: Option<String> = None;
     let auth = if cli.agent || cli.agent_sock.is_some() {
         match &cli.agent_sock {
@@ -455,8 +476,8 @@ async fn connect(cli: &Cli, host: &str) -> Result<SshSession, Box<dyn std::error
         if let Some(warning) = ssh_core::private_key_permission_warning(&path) {
             eprintln!("[warn] {warning}");
         }
-        let passphrase = match &cli.passphrase {
-            Some(passphrase) => Some(passphrase.clone()),
+        let passphrase = match cli.passphrase.clone().or(env_passphrase) {
+            Some(passphrase) => Some(passphrase),
             None => {
                 if ssh_core::private_key_needs_passphrase(&path)? {
                     Some(prompt_key_passphrase(&path)?)
@@ -466,9 +487,9 @@ async fn connect(cli: &Cli, host: &str) -> Result<SshSession, Box<dyn std::error
             }
         };
         Auth::PrivateKey { path, passphrase }
-    } else if let Some(password) = &cli.password {
+    } else if let Some(password) = cli.password.clone().or(env_password) {
         password_for_save = Some(password.clone());
-        Auth::Password(password.clone())
+        Auth::Password(password)
     } else if let Some(saved) = ssh_core::load_password(&account)? {
         eprintln!("[auth] using saved password from system keyring");
         Auth::Password(saved.to_string())

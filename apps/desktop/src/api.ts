@@ -57,8 +57,14 @@ export function forgetPassword(
   user: string,
   host: string,
   port: number,
+  profileId?: string,
 ): Promise<void> {
-  return invoke("ssh_forget_password", { user, host, port });
+  return invoke("ssh_forget_password", {
+    user,
+    host,
+    port,
+    profileId: profileId ?? null,
+  });
 }
 
 export function startShell(

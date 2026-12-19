@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Modal } from "./Modal";
+import { useI18n } from "../i18n";
 
 interface Props {
   title: string;
@@ -17,10 +18,11 @@ export function PromptDialog({
   label,
   initial = "",
   placeholder,
-  confirmText = "确定",
+  confirmText,
   onSubmit,
   onClose,
 }: Props) {
+  const { t } = useI18n();
   const [value, setValue] = useState(initial);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -49,10 +51,10 @@ export function PromptDialog({
         />
         <div className="modal-actions">
           <button type="button" className="btn-ghost" onClick={onClose}>
-            取消
+            {t("common.cancel")}
           </button>
           <button type="submit" className="btn-primary" disabled={!value.trim()}>
-            {confirmText}
+            {confirmText ?? t("common.confirm")}
           </button>
         </div>
     </Modal>

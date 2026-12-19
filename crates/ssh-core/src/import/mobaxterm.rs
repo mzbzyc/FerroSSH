@@ -26,7 +26,6 @@ use serde::{Deserialize, Serialize};
 use crate::config::home_dir;
 use crate::error::Result;
 use crate::profiles::{AuthRef, SessionProfile, SessionStore};
-use crate::secrets::account_key;
 
 /// 从 `MobaXterm.ini` 解析出的单个书签（只含可安全迁移的字段）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,8 +143,9 @@ pub fn bookmark_to_profile(bookmark: MobaBookmark) -> SessionProfile {
             bookmark.had_secret,
         ),
         _ => (
+            // 留空：normalize 时按 `user@host:port#<profileId>` 生成独立条目
             AuthRef::Keychain {
-                entry: account_key(&user, &host, port),
+                entry: String::new(),
             },
             // 密码认证的导入会话一律需要用户输入一次密码（可选择存入钥匙串）
             true,
@@ -507,13 +507,10 @@ SessionName=local-only
             .find(|p| p.name == "gateway")
             .expect("gateway");
         assert!(gateway.password_required);
-        assert_eq!(
-            gateway.auth,
-            AuthRef::Keychain {
-                entry: "demo@203.0.113.10:22".to_string()
-            }
-        );
-        assert_eq!(gateway.keychain_entry(), "demo@203.0.113.10:22");
+        // normalize 后按 profileId 生成独立钥匙串条目
+        assert!(gateway
+            .keychain_entry()
+            .starts_with("demo@203.0.113.10:22#"));
 
         let json = serde_json::to_string(&store.profiles).unwrap();
         assert!(!json.contains("3A9F21D0B7"), "加密 Pass 不应进入会话配置");

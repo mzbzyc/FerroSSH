@@ -12,6 +12,7 @@ import { subscribeSession } from "../sessionBus";
 import { IconArrowDown, IconArrowUp, IconClose } from "./Icon";
 import { Menu } from "./Menu";
 import { Modal } from "./Modal";
+import { useI18n } from "../i18n";
 
 const PASTE_SKIP_KEY = "ferrossh.pasteConfirmSkip";
 
@@ -92,6 +93,7 @@ export function TerminalPane({
   onReconnect,
   splitGrow,
 }: Props) {
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -217,7 +219,7 @@ export function TerminalPane({
         },
         closed: (ev) => {
           term.write(
-            `\r\n\x1b[33m[连接已关闭${ev.reason ? "：" + ev.reason : ""}]\x1b[0m\r\n`,
+            `\r\n\x1b[33m[${t("terminal.closedTag")}${ev.reason ? ": " + ev.reason : ""}]\x1b[0m\r\n`,
           );
           setClosedReason(ev.reason || "");
           onClosedRef.current(sessionId, ev.reason);
@@ -242,7 +244,7 @@ export function TerminalPane({
         term.focus();
       }
     })().catch((err) => {
-      term.write(`\r\n\x1b[31m[启动 Shell 失败] ${String(err)}\x1b[0m\r\n`);
+      term.write(`\r\n\x1b[31m[${t("terminal.shellFailedTag")}] ${String(err)}\x1b[0m\r\n`);
     });
 
     const dataSub = term.onData((data) => {
@@ -507,14 +509,14 @@ export function TerminalPane({
           onClick={(e) => e.stopPropagation()}
         >
           <span className="term-disconnected-text" title={closedReason || undefined}>
-            连接已断开{closedReason ? `：${closedReason}` : ""}
+            {t("terminal.closedBanner", { reason: closedReason ? `: ${closedReason}` : "" })}
           </span>
           <button
             type="button"
             className="btn-primary small"
             onClick={() => onReconnectRef.current?.()}
           >
-            重新连接
+            {t("terminal.reconnect")}
           </button>
         </div>
       )}
@@ -524,7 +526,7 @@ export function TerminalPane({
           <input
             ref={inputRef}
             className="term-search-input"
-            placeholder="在终端中查找"
+            placeholder={t("terminal.searchPlaceholder")}
             value={query}
             onChange={(e) => {
               const value = e.target.value;
@@ -543,7 +545,7 @@ export function TerminalPane({
           />
           <button
             className={`term-search-btn ${caseSensitive ? "active" : ""}`}
-            title="区分大小写"
+            title={t("terminal.caseSensitive")}
             onClick={() => {
               const next = !caseSensitive;
               setCaseSensitive(next);
@@ -554,19 +556,19 @@ export function TerminalPane({
           </button>
           <button
             className="term-search-btn"
-            title="上一个（Shift+Enter）"
+            title={t("terminal.prevMatch")}
             onClick={() => find(query, true, caseSensitive, false)}
           >
             <IconArrowUp size={12} />
           </button>
           <button
             className="term-search-btn"
-            title="下一个（Enter）"
+            title={t("terminal.nextMatch")}
             onClick={() => find(query, false, caseSensitive, false)}
           >
             <IconArrowDown size={12} />
           </button>
-          <button className="term-search-btn" title="关闭（Esc）" onClick={closeSearch}>
+          <button className="term-search-btn" title={t("terminal.closeEsc")} onClick={closeSearch}>
             <IconClose size={12} />
           </button>
         </div>
@@ -575,7 +577,7 @@ export function TerminalPane({
       {menu && (
         <Menu
           className="term-menu"
-          label="终端操作"
+          label={t("terminal.menuLabel")}
           style={{ left: menu.x, top: menu.y }}
           onClose={() => setMenu(null)}
         >
@@ -589,7 +591,7 @@ export function TerminalPane({
               termRef.current?.focus();
             }}
           >
-            复制<span className="menu-key">Ctrl+Shift+C</span>
+            {t("terminal.copy")}<span className="menu-key">Ctrl+Shift+C</span>
           </button>
           <button
             type="button"
@@ -600,7 +602,7 @@ export function TerminalPane({
               termRef.current?.focus();
             }}
           >
-            粘贴<span className="menu-key">Ctrl+Shift+V</span>
+            {t("terminal.paste")}<span className="menu-key">Ctrl+Shift+V</span>
           </button>
           <button
             type="button"
@@ -611,7 +613,7 @@ export function TerminalPane({
               termRef.current?.focus();
             }}
           >
-            全选
+            {t("terminal.selectAll")}
           </button>
           <button
             type="button"
@@ -621,7 +623,7 @@ export function TerminalPane({
               setSearchOpen(true);
             }}
           >
-            查找<span className="menu-key">Ctrl+Shift+F</span>
+            {t("terminal.find")}<span className="menu-key">Ctrl+Shift+F</span>
           </button>
           <div className="sftp-menu-sep" />
           <button
@@ -633,7 +635,7 @@ export function TerminalPane({
               termRef.current?.focus();
             }}
           >
-            清屏
+            {t("terminal.clear")}
           </button>
           <div className="sftp-menu-sep" />
           <button
@@ -644,7 +646,7 @@ export function TerminalPane({
               setMenu(null);
             }}
           >
-            字体放大<span className="menu-key">Ctrl+=</span>
+            {t("terminal.fontIncrease")}<span className="menu-key">Ctrl+=</span>
           </button>
           <button
             type="button"
@@ -654,7 +656,7 @@ export function TerminalPane({
               setMenu(null);
             }}
           >
-            字体缩小<span className="menu-key">Ctrl+-</span>
+            {t("terminal.fontDecrease")}<span className="menu-key">Ctrl+-</span>
           </button>
           <button
             type="button"
@@ -664,7 +666,7 @@ export function TerminalPane({
               setMenu(null);
             }}
           >
-            重置字体<span className="menu-key">Ctrl+0</span>
+            {t("terminal.fontReset")}<span className="menu-key">Ctrl+0</span>
           </button>
         </Menu>
       )}
@@ -677,9 +679,9 @@ export function TerminalPane({
           .join("\n");
         return (
           <Modal className="paste-modal" onClose={() => setPendingPaste(null)}>
-            <h2>粘贴多行内容？</h2>
+            <h2>{t("terminal.pasteConfirmTitle")}</h2>
             <p className="modal-text">
-              剪贴板内容共 {lines.length} 行，粘贴后会直接发送到当前会话，可能被远端 shell 立即执行。
+              {t("terminal.pasteConfirmBody", { lines: lines.length })}
             </p>
             <pre className="paste-preview">{preview}</pre>
             <label className="checkbox">
@@ -688,7 +690,7 @@ export function TerminalPane({
                 checked={pasteSkip}
                 onChange={(event) => setPasteSkip(event.target.checked)}
               />
-              <span>以后不再提示多行粘贴</span>
+              <span>{t("terminal.pasteNoAsk")}</span>
             </label>
             <div className="modal-actions">
               <button
@@ -697,10 +699,10 @@ export function TerminalPane({
                 autoFocus
                 onClick={() => setPendingPaste(null)}
               >
-                取消
+                {t("common.cancel")}
               </button>
               <button type="button" className="btn-primary" onClick={confirmPaste}>
-                粘贴
+                {t("terminal.pasteAction")}
               </button>
             </div>
           </Modal>

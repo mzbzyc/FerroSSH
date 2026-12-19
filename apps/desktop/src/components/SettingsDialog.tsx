@@ -21,6 +21,8 @@ import {
   type TerminalScheme,
   type ThemeMode,
 } from "../settings";
+import { useI18n, type LanguagePreference } from "../i18n";
+import { checkForUpdate, downloadAndInstall, type AvailableUpdate } from "../updater";
 
 interface Props {
   settings: Settings;
@@ -37,9 +39,10 @@ interface Props {
 }
 
 function ResetButton({ show, onReset }: { show: boolean; onReset: () => void }) {
+  const { t } = useI18n();
   if (!show) return null;
   return (
-    <button type="button" className="settings-reset" title="恢复默认值" onClick={onReset}>
+    <button type="button" className="settings-reset" title={t("settings.resetTitle")} onClick={onReset}>
       <IconReset size={13} />
     </button>
   );
@@ -47,12 +50,40 @@ function ResetButton({ show, onReset }: { show: boolean; onReset: () => void }) 
 
 type SettingsCategory = "appearance" | "terminal" | "sftp" | "config";
 
-const SETTINGS_CATEGORIES: { id: SettingsCategory; label: string }[] = [
-  { id: "appearance", label: "外观" },
-  { id: "terminal", label: "终端" },
-  { id: "sftp", label: "SFTP" },
-  { id: "config", label: "配置" },
+const SETTINGS_CATEGORIES: {
+  id: SettingsCategory;
+  labelKey:
+    | "settings.categoryAppearance"
+    | "settings.categoryTerminal"
+    | "settings.categorySftp"
+    | "settings.categoryConfig";
+}[] = [
+  { id: "appearance", labelKey: "settings.categoryAppearance" },
+  { id: "terminal", labelKey: "settings.categoryTerminal" },
+  { id: "sftp", labelKey: "settings.categorySftp" },
+  { id: "config", labelKey: "settings.categoryConfig" },
 ];
+
+const LANGUAGE_OPTIONS: {
+  id: LanguagePreference;
+  labelKey: "settings.languageSystem" | "settings.languageZh" | "settings.languageEn";
+}[] = [
+  { id: "system", labelKey: "settings.languageSystem" },
+  { id: "zh-CN", labelKey: "settings.languageZh" },
+  { id: "en-US", labelKey: "settings.languageEn" },
+];
+
+const SCHEME_LABEL_KEYS: Record<string, "settings.schemeMidnight" | "settings.schemeDaylight"> = {
+  midnight: "settings.schemeMidnight",
+  daylight: "settings.schemeDaylight",
+};
+
+const CONFLICT_LABEL_KEYS: Record<string, "settings.conflictAsk" | "settings.conflictOverwrite" | "settings.conflictSkip" | "settings.conflictRename"> = {
+  ask: "settings.conflictAsk",
+  overwrite: "settings.conflictOverwrite",
+  skip: "settings.conflictSkip",
+  rename: "settings.conflictRename",
+};
 
 /**
  * 设置弹窗（仿 VS Code）：搜索、已修改标记与单项重置、自定义主题、在 JSON 中编辑。
@@ -71,8 +102,14 @@ export function SettingsDialog({
   onOpenKeybindings,
   onReloadConfig,
 }: Props) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<SettingsCategory>("appearance");
+  const [updateStatus, setUpdateStatus] = useState<
+    "idle" | "checking" | "uptodate" | "available" | "downloading" | "done" | "error"
+  >("idle");
+  const [updateMessage, setUpdateMessage] = useState<string | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
   const isPresetFont = TERMINAL_FONT_OPTIONS.some(
     (option) => option.value === settings.terminalFontFamily,
   );
@@ -84,9 +121,52 @@ export function SettingsDialog({
   const show = (...texts: string[]) => !q || texts.join(" ").toLowerCase().includes(q);
   const visible = (...texts: string[]) => texts.some((text) => show(text));
 
+  const runUpdateCheck = async () => {
+    setUpdateStatus("checking");
+    setUpdateMessage(null);
+    setAvailableUpdate(null);
+    try {
+      const result = await checkForUpdate();
+      if (result.update) {
+        setAvailableUpdate(result.update);
+        setUpdateStatus("available");
+        setUpdateMessage(
+          t("settings.updateAvailable", {
+            version: result.update.version,
+            current: result.currentVersion,
+          }),
+        );
+      } else {
+        setUpdateStatus("uptodate");
+        setUpdateMessage(t("settings.updateUpToDate", { version: result.currentVersion }));
+      }
+    } catch (err) {
+      setUpdateStatus("error");
+      setUpdateMessage(t("settings.updateFailed", { error: String(err) }));
+    }
+  };
+
+  const runUpdateInstall = async () => {
+    if (!availableUpdate) return;
+    setUpdateStatus("downloading");
+    setUpdateMessage(t("settings.updateDownloading"));
+    try {
+      await downloadAndInstall(availableUpdate.update);
+      setUpdateStatus("done");
+      setUpdateMessage(t("settings.updateDownloaded"));
+    } catch (err) {
+      setUpdateStatus("error");
+      setUpdateMessage(t("settings.updateInstallFailed", { error: String(err) }));
+    }
+  };
+
   const pickDownloadDir = async () => {
     try {
-      const picked = await open({ directory: true, multiple: false, title: "选择下载目录" });
+      const picked = await open({
+        directory: true,
+        multiple: false,
+        title: t("settings.selectDownloadDir"),
+      });
       if (typeof picked === "string" && picked) {
         onChange({ downloadDir: picked });
       }
@@ -111,79 +191,90 @@ export function SettingsDialog({
   const showAppearance =
     inCategory("appearance") &&
     visible(
-      "外观",
-      "主题",
+      t("settings.categoryAppearance"),
+      t("settings.theme"),
       "theme",
-      "自定义主题",
-      "终端配色",
+      t("settings.customTheme"),
+      t("settings.terminalScheme"),
       "terminal",
-      "侧栏",
+      t("settings.sidebarWidth"),
       "sidebar",
-      "宽度",
+      "width",
+      t("settings.language"),
+      "language",
+      "语言",
     );
   const showTerminal =
     inCategory("terminal") &&
-    visible("终端", "字体", "font", "fontsize", "fontfamily", "字号", "行高", "lineheight");
+    visible(
+      t("settings.categoryTerminal"),
+      t("settings.fontSize"),
+      t("settings.fontFamily"),
+      "font",
+      "fontsize",
+      "fontfamily",
+      t("settings.lineHeight"),
+      "lineheight",
+    );
   const showSftp =
     inCategory("sftp") &&
     visible(
       "sftp",
-      "下载",
+      t("settings.categorySftp"),
+      t("settings.downloadMode"),
       "download",
-      "隐藏文件",
-      "双栏",
+      t("settings.showHidden"),
+      t("settings.dualPane"),
       "dualpane",
       "showhidden",
-      "同名",
-      "冲突",
+      t("settings.conflict"),
       "conflict",
-      "覆盖",
-      "重命名",
-      "跳过",
-      "限速",
-      "速率",
+      t("settings.rateLimit"),
       "rate",
       "limit",
+      t("settings.downloadDir"),
+      "downloaddir",
     );
   const showConfig =
     inCategory("config") &&
     visible(
-      "配置",
+      t("settings.categoryConfig"),
       "config",
       "settings.json",
       "keybindings",
-      "快捷键",
+      t("settings.openKeybindings"),
       "tasks",
       "themes",
-      "目录",
-      "重新加载",
+      t("settings.themesDir"),
+      t("settings.reloadConfig"),
     );
 
   return (
     <Modal onClose={onClose} className="settings-modal">
         <div className="settings-head">
-          <h2>设置</h2>
+          <h2>{t("settings.title")}</h2>
           <input
             className="settings-search"
-            placeholder="搜索设置…"
+            placeholder={t("settings.searchPlaceholder")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
         <div className="settings-path" title={configDir}>
-          配置文件目录：<span className="mono">{configDir}</span>
-          {portable && <span className="badge portable">便携模式</span>}
+          {t("settings.configDir")}
+          <span className="mono">{configDir}</span>
+          {portable && <span className="badge portable">{t("settings.portable")}</span>}
           <button
             type="button"
             className="btn-ghost small"
             onClick={() => onOpenConfig("settings")}
           >
-            在 settings.json 中编辑
+            {t("settings.editJson")}
           </button>
         </div>
 
         <div className="settings-layout">
-          <nav className="settings-nav" aria-label="设置分类">
+          <nav className="settings-nav" aria-label={t("settings.navLabel")}>
             {SETTINGS_CATEGORIES.map((cat) => {
               const active = !q && category === cat.id;
               return (
@@ -197,7 +288,7 @@ export function SettingsDialog({
                     setQuery("");
                   }}
                 >
-                  {cat.label}
+                  {t(cat.labelKey)}
                 </button>
               );
             })}
@@ -205,11 +296,11 @@ export function SettingsDialog({
           <div className="settings-content">
             {showAppearance && (
           <div className="settings-section">
-            <div className="settings-title">外观</div>
-            {show("主题", "theme", "深色", "浅色", "跟随系统") && (
+            <div className="settings-title">{t("settings.categoryAppearance")}</div>
+            {show(t("settings.theme"), "theme") && (
               <div className="settings-row">
-                <span className="settings-label">主题</span>
-                <div className="seg-group" role="group" aria-label="主题模式">
+                <span className="settings-label">{t("settings.theme")}</span>
+                <div className="seg-group" role="group" aria-label={t("settings.themeModeLabel")}>
                   {THEME_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
@@ -220,7 +311,11 @@ export function SettingsDialog({
                       aria-pressed={!settings.customTheme && settings.theme === opt.id}
                       onClick={() => onChange({ theme: opt.id as ThemeMode, customTheme: "" })}
                     >
-                      {opt.label}
+                      {opt.id === "dark"
+                        ? t("status.themeDark")
+                        : opt.id === "light"
+                          ? t("status.themeLight")
+                          : t("settings.languageSystem")}
                     </button>
                   ))}
                 </div>
@@ -230,37 +325,37 @@ export function SettingsDialog({
                 />
               </div>
             )}
-            {show("自定义主题", "themes", "导入主题", "customtheme") && (
+            {show(t("settings.customTheme"), "themes", "customtheme") && (
               <div className="settings-row">
-                <span className="settings-label">自定义主题</span>
+                <span className="settings-label">{t("settings.customTheme")}</span>
                 <select
                   className="settings-select"
                   value={settings.customTheme}
                   onChange={(e) => onChange({ customTheme: e.target.value })}
                 >
-                  <option value="">内置主题（使用上方模式）</option>
+                  <option value="">{t("settings.customThemeBuiltin")}</option>
                   {customThemes.map((theme) => (
                     <option key={theme.id} value={theme.id}>
-                      {theme.name}（{theme.base === "light" ? "浅色" : "深色"}）
+                      {theme.name} ({theme.base === "light" ? t("status.themeLight") : t("status.themeDark")})
                     </option>
                   ))}
                   {brokenThemes.map((theme) => (
                     <option key={theme.id} value={theme.id} disabled>
-                      {theme.name}（文件有误：{theme.error}）
+                      {t("settings.customThemeInvalid", { name: theme.name, error: theme.error ?? "" })}
                     </option>
                   ))}
                 </select>
                 <button type="button" className="btn-ghost small" onClick={onImportTheme}>
-                  导入主题…
+                  {t("settings.customThemeImport")}
                 </button>
                 {activeCustom && !activeCustom.error && (
                   <button
                     type="button"
                     className="btn-ghost small"
-                    title="删除当前自定义主题文件"
+                    title={t("settings.customThemeDelete")}
                     onClick={() => onDeleteTheme(activeCustom.id)}
                   >
-                    删除
+                    {t("common.delete")}
                   </button>
                 )}
                 <ResetButton
@@ -269,9 +364,9 @@ export function SettingsDialog({
                 />
               </div>
             )}
-            {show("终端配色", "terminalscheme", "scheme") && (
+            {show(t("settings.terminalScheme"), "terminalscheme", "scheme") && (
               <div className="settings-row">
-                <span className="settings-label">终端配色</span>
+                <span className="settings-label">{t("settings.terminalScheme")}</span>
                 <select
                   className="settings-select"
                   value={settings.terminalScheme}
@@ -281,7 +376,11 @@ export function SettingsDialog({
                 >
                   {TERMINAL_SCHEME_OPTIONS.map((opt) => (
                     <option key={opt.id} value={opt.id}>
-                      {opt.label}
+                      {opt.id === "auto"
+                        ? t("status.schemeAuto")
+                        : SCHEME_LABEL_KEYS[opt.id]
+                          ? t(SCHEME_LABEL_KEYS[opt.id])
+                          : opt.label}
                     </option>
                   ))}
                 </select>
@@ -291,9 +390,31 @@ export function SettingsDialog({
                 />
               </div>
             )}
-            {show("侧栏宽度", "侧栏", "sidebar", "宽度") && (
+            {show(t("settings.language"), "language", "语言") && (
               <div className="settings-row">
-                <span className="settings-label">侧栏宽度</span>
+                <span className="settings-label">{t("settings.language")}</span>
+                <div className="seg-group" role="group" aria-label={t("settings.language")}>
+                  {LANGUAGE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`seg-btn ${settings.language === opt.id ? "active" : ""}`}
+                      aria-pressed={settings.language === opt.id}
+                      onClick={() => onChange({ language: opt.id })}
+                    >
+                      {t(opt.labelKey)}
+                    </button>
+                  ))}
+                </div>
+                <ResetButton
+                  show={settings.language !== DEFAULT_SETTINGS.language}
+                  onReset={() => onChange({ language: DEFAULT_SETTINGS.language })}
+                />
+              </div>
+            )}
+            {show(t("settings.sidebarWidth"), "sidebar", "宽度") && (
+              <div className="settings-row">
+                <span className="settings-label">{t("settings.sidebarWidth")}</span>
                 <div className="settings-font">
                   <input
                     type="range"
@@ -326,10 +447,10 @@ export function SettingsDialog({
 
         {showTerminal && (
           <div className="settings-section">
-            <div className="settings-title">终端</div>
-            {show("终端字体", "字体大小", "fontsize", "font") && (
+            <div className="settings-title">{t("settings.categoryTerminal")}</div>
+            {show(t("settings.fontSize"), "fontsize", "font") && (
               <div className="settings-row">
-                <span className="settings-label">终端字体大小</span>
+                <span className="settings-label">{t("settings.fontSize")}</span>
                 <div className="settings-font">
                   <input
                     type="range"
@@ -369,9 +490,9 @@ export function SettingsDialog({
                 />
               </div>
             )}
-            {show("终端字体", "字体族", "fontfamily", "font") && (
+            {show(t("settings.fontFamily"), "fontfamily", "font") && (
               <div className="settings-row">
-                <span className="settings-label">终端字体</span>
+                <span className="settings-label">{t("settings.fontFamily")}</span>
                 <div className="settings-font">
                   <select
                     value={showCustomFont ? "__custom__" : settings.terminalFontFamily}
@@ -386,15 +507,15 @@ export function SettingsDialog({
                   >
                     {TERMINAL_FONT_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {option.value === "" ? t("settings.fontDefault") : option.label}
                       </option>
                     ))}
-                    <option value="__custom__">自定义…</option>
+                    <option value="__custom__">{t("settings.fontCustom")}</option>
                   </select>
                   {showCustomFont && (
                     <input
                       className="settings-input"
-                      placeholder="例如：JetBrains Mono, monospace"
+                      placeholder={t("settings.fontPlaceholder")}
                       value={settings.terminalFontFamily}
                       onChange={(e) => onChange({ terminalFontFamily: e.target.value })}
                     />
@@ -409,9 +530,9 @@ export function SettingsDialog({
                 />
               </div>
             )}
-            {show("行高", "lineheight", "line height", "字体") && (
+            {show(t("settings.lineHeight"), "lineheight") && (
               <div className="settings-row">
-                <span className="settings-label">终端行高</span>
+                <span className="settings-label">{t("settings.lineHeight")}</span>
                 <div className="settings-font">
                   <input
                     type="range"
@@ -445,18 +566,18 @@ export function SettingsDialog({
 
         {showSftp && (
           <div className="settings-section">
-            <div className="settings-title">SFTP 与下载</div>
-            {show("双击文件", "下载方式", "downloadmode") && (
+            <div className="settings-title">{t("settings.categorySftp")}</div>
+            {show(t("settings.downloadMode"), "downloadmode") && (
               <div className="settings-row">
-                <span className="settings-label">双击文件</span>
-                <div className="seg-group" role="group" aria-label="双击文件下载方式">
+                <span className="settings-label">{t("settings.downloadMode")}</span>
+                <div className="seg-group" role="group" aria-label={t("settings.downloadModeLabel")}>
                   <button
                     type="button"
                     className={`seg-btn ${settings.downloadMode === "ask" ? "active" : ""}`}
                     aria-pressed={settings.downloadMode === "ask"}
                     onClick={() => onChange({ downloadMode: "ask" })}
                   >
-                    每次询问（另存为）
+                    {t("settings.downloadAsk")}
                   </button>
                   <button
                     type="button"
@@ -464,7 +585,7 @@ export function SettingsDialog({
                     aria-pressed={settings.downloadMode === "dir"}
                     onClick={() => onChange({ downloadMode: "dir" })}
                   >
-                    直接下载到目录
+                    {t("settings.downloadDir")}
                   </button>
                 </div>
                 <ResetButton
@@ -473,10 +594,10 @@ export function SettingsDialog({
                 />
               </div>
             )}
-            {show("同名文件", "冲突", "conflict", "覆盖", "重命名", "跳过") && (
+            {show(t("settings.conflict"), "conflict") && (
               <div className="settings-row">
-                <span className="settings-label">同名文件处理</span>
-                <div className="seg-group" role="group" aria-label="同名文件冲突处理策略">
+                <span className="settings-label">{t("settings.conflict")}</span>
+                <div className="seg-group" role="group" aria-label={t("settings.conflictLabel")}>
                   {SFTP_CONFLICT_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
@@ -487,7 +608,7 @@ export function SettingsDialog({
                       aria-pressed={settings.sftpConflictPolicy === opt.id}
                       onClick={() => onChange({ sftpConflictPolicy: opt.id })}
                     >
-                      {opt.label}
+                      {CONFLICT_LABEL_KEYS[opt.id] ? t(CONFLICT_LABEL_KEYS[opt.id]) : opt.label}
                     </button>
                   ))}
                 </div>
@@ -499,9 +620,9 @@ export function SettingsDialog({
                 />
               </div>
             )}
-            {show("限速", "速率", "rate", "limit") && (
+            {show(t("settings.rateLimit"), "rate", "limit") && (
               <div className="settings-row">
-                <span className="settings-label">传输限速</span>
+                <span className="settings-label">{t("settings.rateLimit")}</span>
                 <div className="settings-dir">
                   <input
                     className="settings-input"
@@ -510,7 +631,7 @@ export function SettingsDialog({
                     max={MAX_RATE_LIMIT_KB}
                     step={64}
                     value={settings.sftpRateLimitKB}
-                    placeholder="0 表示不限速"
+                    placeholder={t("settings.rateLimitPlaceholder")}
                     onChange={(e) => {
                       const next = Number(e.target.value);
                       onChange({
@@ -520,7 +641,7 @@ export function SettingsDialog({
                       });
                     }}
                   />
-                  <span className="settings-unit">KB/s（0 表示不限速）</span>
+                  <span className="settings-unit">{t("settings.rateLimitUnit")}</span>
                 </div>
                 <ResetButton
                   show={settings.sftpRateLimitKB !== DEFAULT_SETTINGS.sftpRateLimitKB}
@@ -530,25 +651,25 @@ export function SettingsDialog({
                 />
               </div>
             )}
-            {show("下载目录", "downloaddir") && (
+            {show(t("settings.downloadDirLabel"), "downloaddir") && (
               <div className="settings-row">
-                <span className="settings-label">下载目录</span>
+                <span className="settings-label">{t("settings.downloadDirLabel")}</span>
                 <div className="settings-dir">
                   <input
                     className="settings-input"
                     value={settings.downloadDir}
-                    placeholder="留空使用系统下载目录"
+                    placeholder={t("settings.downloadDirPlaceholder")}
                     onChange={(e) => onChange({ downloadDir: e.target.value })}
                   />
                   <button type="button" className="btn-ghost small" onClick={() => void pickDownloadDir()}>
-                    选择…
+                    {t("common.browse")}
                   </button>
                   <button
                     type="button"
                     className="btn-ghost small"
                     onClick={() => void useSystemDownloadDir()}
                   >
-                    系统下载目录
+                    {t("settings.systemDownloadDir")}
                   </button>
                 </div>
                 <ResetButton
@@ -557,7 +678,7 @@ export function SettingsDialog({
                 />
               </div>
             )}
-            {show("隐藏文件", "showhidden", "sftp") && (
+            {show(t("settings.showHidden"), "showhidden", "sftp") && (
               <div className="settings-row">
                 <label className="checkbox">
                   <input
@@ -565,7 +686,7 @@ export function SettingsDialog({
                     checked={settings.sftpShowHidden}
                     onChange={(e) => onChange({ sftpShowHidden: e.target.checked })}
                   />
-                  <span>SFTP 列表显示隐藏文件（. 开头）</span>
+                  <span>{t("settings.showHidden")}</span>
                 </label>
                 <ResetButton
                   show={settings.sftpShowHidden !== DEFAULT_SETTINGS.sftpShowHidden}
@@ -573,7 +694,7 @@ export function SettingsDialog({
                 />
               </div>
             )}
-            {show("双栏", "dualpane", "sftp") && (
+            {show(t("settings.dualPane"), "dualpane", "sftp") && (
               <div className="settings-row">
                 <label className="checkbox">
                   <input
@@ -581,7 +702,7 @@ export function SettingsDialog({
                     checked={settings.sftpDualPane}
                     onChange={(e) => onChange({ sftpDualPane: e.target.checked })}
                   />
-                  <span>SFTP 双栏视图（左侧本地文件，右侧远端文件）</span>
+                  <span>{t("settings.dualPane")}</span>
                 </label>
                 <ResetButton
                   show={settings.sftpDualPane !== DEFAULT_SETTINGS.sftpDualPane}
@@ -594,37 +715,67 @@ export function SettingsDialog({
 
         {showConfig && (
           <div className="settings-section">
-            <div className="settings-title">配置文件与快捷键</div>
+            <div className="settings-title">{t("settings.configTitle")}</div>
             <div className="settings-row settings-links">
               <button type="button" className="btn-ghost small" onClick={() => onOpenConfig("settings")}>
-                打开 settings.json
+                {t("settings.openSettingsJson")}
               </button>
               <button type="button" className="btn-ghost small" onClick={() => onOpenConfig("keybindings")}>
-                打开 keybindings.json
+                {t("settings.openKeybindingsJson")}
               </button>
               <button type="button" className="btn-ghost small" onClick={() => onOpenConfig("tasks")}>
-                打开 tasks.json
+                {t("settings.openTasksJson")}
               </button>
               <button type="button" className="btn-ghost small" onClick={() => onOpenConfig("themes")}>
-                主题文件夹
+                {t("settings.themesDir")}
               </button>
               <button type="button" className="btn-ghost small" onClick={() => onOpenConfig("workspaces")}>
-                工作区文件夹
+                {t("settings.workspacesDir")}
               </button>
               <button type="button" className="btn-ghost small" onClick={() => onOpenConfig("dir")}>
-                打开配置目录
+                {t("settings.openConfigDir")}
               </button>
               <button type="button" className="btn-ghost small" onClick={onOpenKeybindings}>
-                键盘快捷方式…
+                {t("settings.openKeybindings")}
               </button>
               <button type="button" className="btn-ghost small" onClick={onReloadConfig}>
-                重新加载配置
+                {t("settings.reloadConfig")}
               </button>
             </div>
+            <div className="settings-row settings-update">
+              <span className="settings-label">{t("settings.update")}</span>
+              <div className="settings-update-actions">
+                <button
+                  type="button"
+                  className="btn-ghost small"
+                  disabled={updateStatus === "checking" || updateStatus === "downloading"}
+                  onClick={() => void runUpdateCheck()}
+                >
+                  {updateStatus === "checking"
+                    ? t("settings.updateChecking")
+                    : t("settings.updateCheck")}
+                </button>
+                {availableUpdate && updateStatus !== "downloading" && updateStatus !== "done" && (
+                  <button
+                    type="button"
+                    className="btn-primary small"
+                    onClick={() => void runUpdateInstall()}
+                  >
+                    {t("settings.updateDownload")}
+                  </button>
+                )}
+              </div>
+              {updateMessage && (
+                <div className={`settings-update-msg ${updateStatus === "error" ? "error" : ""}`}>
+                  {updateMessage}
+                </div>
+              )}
+              <div className="settings-note">{t("settings.updateRelaunchHint")}</div>
+            </div>
             <div className="settings-note">
-              所有配置均以文件形式保存在配置目录中，手工修改并保存后自动生效（约 1 秒内热加载）。
-              密码与私钥口令只保存在系统钥匙串，不会写入这些文件。便携模式：在程序同目录创建
-              <code> ferrossh-data</code> 文件夹即可让配置随程序目录携带。
+              {t("settings.configNote")}
+              <code> ferrossh-data</code>
+              {t("settings.configNoteSuffix")}
             </div>
           </div>
         )}
@@ -638,10 +789,10 @@ export function SettingsDialog({
             className="btn-ghost"
             onClick={() => onChange({ ...DEFAULT_SETTINGS })}
           >
-            恢复默认
+            {t("settings.restoreDefaults")}
           </button>
           <button type="button" className="btn-primary" onClick={onClose}>
-            完成
+            {t("common.done")}
           </button>
         </div>
     </Modal>

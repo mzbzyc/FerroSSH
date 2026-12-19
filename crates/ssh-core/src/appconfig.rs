@@ -325,7 +325,7 @@ pub fn parse_jsonc(text: &str) -> Result<Value, String> {
 /// 原子写入：先写同目录临时文件再 rename 替换，避免中途崩溃写坏配置。
 fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
+        crate::config::ensure_private_dir(parent)
             .map_err(|e| format!("创建目录失败 {}：{e}", parent.display()))?;
     }
     let tmp = path.with_extension(format!(
@@ -333,10 +333,13 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
         path.extension().and_then(|e| e.to_str()).unwrap_or("json")
     ));
     std::fs::write(&tmp, content).map_err(|e| format!("写入失败 {}：{e}", tmp.display()))?;
+    crate::config::restrict_private_file(&tmp);
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("保存失败 {}：{e}", path.display())
-    })
+    })?;
+    crate::config::restrict_private_file(path);
+    Ok(())
 }
 
 fn default_settings_value() -> Value {
