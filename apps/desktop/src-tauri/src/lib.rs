@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -34,17 +35,24 @@ use ssh_core::forward::{start_forward, ForwardHandle, ForwardKind, ForwardSpec};
 use ssh_core::known_hosts::{HostKeyPolicy, KnownHosts};
 use ssh_core::profiles::{SessionProfile, SessionStore};
 use ssh_core::session::{Auth, ConnectOptions, SshSession};
-use ssh_core::sftp::SftpClient;
+use ssh_core::sftp::{SftpClient, TransferControl};
 use ssh_core::{ImportSummary, ShellEvent, ShellReader, ShellWriter, SshError};
 
 /// 进度事件的最小间隔（字节），避免小文件刷屏。
 const PROGRESS_STEP: u64 = 512 * 1024;
+
+/// 终端输出批量合并：累计到 16ms 或 64KB（先到者）就推送一次 `ssh://data`，
+/// 避免 `cat` 大文件 / `yes` 这类高输出场景产生 IPC 风暴。
+const OUTPUT_FLUSH_INTERVAL: Duration = Duration::from_millis(16);
+const OUTPUT_FLUSH_BYTES: usize = 64 * 1024;
 
 /// 全局会话表。`Mutex` 只做短暂加锁，绝不跨 await 持有。
 #[derive(Default)]
 pub struct AppState {
     sessions: Mutex<HashMap<String, SessionEntry>>,
     forwards: Mutex<HashMap<String, ForwardEntry>>,
+    /// 进行中的 SFTP 传输取消标志（key 为前端传入的传输任务 id）
+    transfers: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// 首次启动时命令行里带的 `[user@]host[:port]`，由前端启动后取走
     pending_open: Mutex<Option<OpenTarget>>,
     /// 首次启动时命令行里带的 `--workspace <名称>`，由前端启动后取走
@@ -362,7 +370,15 @@ async fn ssh_connect(
     } else if let Some(password) = explicit_password {
         Auth::Password(password)
     } else {
-        match ssh_core::load_password(&account).map_err(map_connect_error)? {
+        // 钥匙串访问是阻塞调用（Linux 可能弹出解锁框），放到阻塞线程池，避免占住 tokio worker
+        let saved_password = {
+            let account = account.clone();
+            tauri::async_runtime::spawn_blocking(move || ssh_core::load_password(&account))
+                .await
+                .map_err(|e| ConnectError::other(e.to_string()))?
+                .map_err(map_connect_error)?
+        };
+        match saved_password {
             Some(saved) => Auth::Password(saved.to_string()),
             None => {
                 return Err(ConnectError::other(
@@ -410,7 +426,13 @@ async fn ssh_connect(
     let mut password_saved = false;
     if req.save_password {
         if let Auth::Password(password) = &opts.auth {
-            password_saved = ssh_core::save_password(&account, password).is_ok();
+            let account = account.clone();
+            let password = password.clone();
+            password_saved = tauri::async_runtime::spawn_blocking(move || {
+                ssh_core::save_password(&account, &password).is_ok()
+            })
+            .await
+            .unwrap_or(false);
         }
     }
 
@@ -421,7 +443,12 @@ async fn ssh_connect(
         .map(str::trim)
         .filter(|id| !id.is_empty())
     {
-        touch_profile(profile_id, password_saved);
+        // sessions.json 读写放到阻塞线程池
+        let profile_id = profile_id.to_string();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            touch_profile(&profile_id, password_saved);
+        })
+        .await;
     }
 
     let fingerprint = session.host_key_fingerprint().to_string();
@@ -535,7 +562,31 @@ async fn stop_session_forwards(app: &AppHandle, session_id: &str) {
     }
 }
 
+/// 把累积的终端输出合并为一次事件推送（空缓冲直接忽略）。
+fn emit_shell_data(app: &AppHandle, session_id: &str, buf: &mut Vec<u8>) {
+    if buf.is_empty() {
+        return;
+    }
+    let _ = app.emit(
+        "ssh://data",
+        DataEvent {
+            session_id: session_id.to_string(),
+            data_base64: B64.encode(buf.as_slice()),
+        },
+    );
+    buf.clear();
+}
+
+/// 等待批量推送的截止时间；未安排刷新时永不就绪（让 `select!` 分支保持禁用）。
+async fn wait_flush_deadline(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
 /// 后台泵：并发处理"本地 → 远端"的写入指令与"远端 → 本地"的输出事件。
+/// 远端输出先在本地缓冲，按 16ms / 64KB 合并后再通过 `ssh://data` 推送给前端。
 async fn pump_shell(
     app: AppHandle,
     session_id: String,
@@ -545,6 +596,8 @@ async fn pump_shell(
     mut rx: mpsc::Receiver<WriterMsg>,
 ) {
     let mut reason = String::from("连接已关闭");
+    let mut pending_out: Vec<u8> = Vec::new();
+    let mut flush_at: Option<tokio::time::Instant> = None;
 
     loop {
         tokio::select! {
@@ -568,13 +621,13 @@ async fn pump_shell(
             event = reader.next_event() => {
                 match event {
                     ShellEvent::Data(bytes) => {
-                        let _ = app.emit(
-                            "ssh://data",
-                            DataEvent {
-                                session_id: session_id.clone(),
-                                data_base64: B64.encode(&bytes),
-                            },
-                        );
+                        pending_out.extend_from_slice(&bytes);
+                        if pending_out.len() >= OUTPUT_FLUSH_BYTES {
+                            emit_shell_data(&app, &session_id, &mut pending_out);
+                            flush_at = None;
+                        } else if flush_at.is_none() {
+                            flush_at = Some(tokio::time::Instant::now() + OUTPUT_FLUSH_INTERVAL);
+                        }
                     }
                     ShellEvent::ExitStatus(code) => {
                         reason = format!("远端进程退出，退出码 {code}");
@@ -583,8 +636,15 @@ async fn pump_shell(
                     ShellEvent::Closed => break,
                 }
             }
+            _ = wait_flush_deadline(flush_at), if flush_at.is_some() => {
+                emit_shell_data(&app, &session_id, &mut pending_out);
+                flush_at = None;
+            }
         }
     }
+
+    // 退出前把尚未推送的尾部输出刷出去
+    emit_shell_data(&app, &session_id, &mut pending_out);
 
     // 先停掉该会话名下的端口转发，再断开连接
     stop_session_forwards(&app, &session_id).await;
@@ -675,9 +735,12 @@ async fn ssh_disconnect(
 
 /// 删除系统钥匙串中保存的密码（供前端"忘记密码"使用）。
 #[tauri::command]
-fn ssh_forget_password(user: String, host: String, port: u16) -> Result<(), String> {
+async fn ssh_forget_password(user: String, host: String, port: u16) -> Result<(), String> {
     let account = ssh_core::account_key(user.trim(), host.trim(), port);
-    ssh_core::delete_password(&account).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || ssh_core::delete_password(&account))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 /// 获取（或懒加载）某个会话的 SFTP 客户端。
@@ -751,6 +814,8 @@ async fn sftp_list(
 }
 
 /// 下载远端文件到本地路径，期间推送 `sftp://progress` 事件。
+///
+/// `transfer_id` 供 `sftp_cancel` 取消该任务；`rate_limit` 为每秒字节数上限（省略或 0 表示不限速）。
 #[tauri::command]
 async fn sftp_download(
     app: AppHandle,
@@ -758,6 +823,8 @@ async fn sftp_download(
     session_id: String,
     remote: String,
     local: String,
+    transfer_id: Option<String>,
+    rate_limit: Option<u64>,
 ) -> Result<u64, String> {
     let sftp = get_sftp(&state, &session_id).await?;
     let total = sftp.file_size(&remote).await.unwrap_or(0);
@@ -767,9 +834,18 @@ async fn sftp_download(
         .unwrap_or(remote.as_str())
         .to_string();
 
+    let flag = Arc::new(AtomicBool::new(false));
+    if let (Some(id), Ok(mut map)) = (transfer_id.as_deref(), state.transfers.lock()) {
+        map.insert(id.to_string(), flag.clone());
+    }
+    let control = TransferControl::new(
+        transfer_id.as_ref().map(|_| flag.clone()),
+        rate_limit.unwrap_or(0),
+    );
+
     let mut last_emitted = 0u64;
-    let bytes = sftp
-        .download_with_progress(&remote, Path::new(&local), |done| {
+    let result = sftp
+        .download_with_control(&remote, Path::new(&local), &control, |done| {
             if done == total || done.saturating_sub(last_emitted) >= PROGRESS_STEP {
                 last_emitted = done;
                 let _ = app.emit(
@@ -784,8 +860,12 @@ async fn sftp_download(
                 );
             }
         })
-        .await
-        .map_err(|e| e.to_string())?;
+        .await;
+
+    if let (Some(id), Ok(mut map)) = (transfer_id.as_deref(), state.transfers.lock()) {
+        map.remove(id);
+    }
+    let bytes = result.map_err(|e| e.to_string())?;
 
     let _ = app.emit(
         "sftp://progress",
@@ -802,6 +882,8 @@ async fn sftp_download(
 }
 
 /// 上传本地文件到远端路径，期间推送 `sftp://progress` 事件。
+///
+/// `transfer_id` 供 `sftp_cancel` 取消该任务；`rate_limit` 为每秒字节数上限（省略或 0 表示不限速）。
 #[tauri::command]
 async fn sftp_upload(
     app: AppHandle,
@@ -809,6 +891,8 @@ async fn sftp_upload(
     session_id: String,
     local: String,
     remote: String,
+    transfer_id: Option<String>,
+    rate_limit: Option<u64>,
 ) -> Result<u64, String> {
     let sftp = get_sftp(&state, &session_id).await?;
     let total = tokio::fs::metadata(&local)
@@ -821,9 +905,18 @@ async fn sftp_upload(
         .unwrap_or(remote.as_str())
         .to_string();
 
+    let flag = Arc::new(AtomicBool::new(false));
+    if let (Some(id), Ok(mut map)) = (transfer_id.as_deref(), state.transfers.lock()) {
+        map.insert(id.to_string(), flag.clone());
+    }
+    let control = TransferControl::new(
+        transfer_id.as_ref().map(|_| flag.clone()),
+        rate_limit.unwrap_or(0),
+    );
+
     let mut last_emitted = 0u64;
-    let bytes = sftp
-        .upload_with_progress(Path::new(&local), &remote, |done| {
+    let result = sftp
+        .upload_with_control(Path::new(&local), &remote, &control, |done| {
             if done == total || done.saturating_sub(last_emitted) >= PROGRESS_STEP {
                 last_emitted = done;
                 let _ = app.emit(
@@ -838,8 +931,12 @@ async fn sftp_upload(
                 );
             }
         })
-        .await
-        .map_err(|e| e.to_string())?;
+        .await;
+
+    if let (Some(id), Ok(mut map)) = (transfer_id.as_deref(), state.transfers.lock()) {
+        map.remove(id);
+    }
+    let bytes = result.map_err(|e| e.to_string())?;
 
     let _ = app.emit(
         "sftp://progress",
@@ -853,6 +950,19 @@ async fn sftp_upload(
     );
 
     Ok(bytes)
+}
+
+/// 取消进行中的 SFTP 传输任务：设置取消标志，传输会在下一个分块边界返回「传输已取消」。
+#[tauri::command]
+fn sftp_cancel(state: State<'_, AppState>, transfer_id: String) -> Result<bool, String> {
+    let map = state.transfers.lock().map_err(|e| e.to_string())?;
+    match map.get(&transfer_id) {
+        Some(flag) => {
+            flag.store(true, Ordering::Relaxed);
+            Ok(true)
+        }
+        None => Ok(false),
+    }
 }
 
 /// 启动一条端口转发（本地 -L / 远程 -R / 动态 SOCKS5 -D）。
@@ -1032,6 +1142,101 @@ fn local_list_dir(path: Option<String>) -> Result<LocalListingDto, String> {
     })
 }
 
+/// 递归统计本地路径包含的条目数（文件 / 目录自身各算 1 项）
+fn count_local_items(path: &Path) -> u64 {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(_) => return 0,
+    };
+    if !meta.is_dir() {
+        return 1;
+    }
+    let mut count = 1u64;
+    if let Ok(read) = std::fs::read_dir(path) {
+        for item in read.flatten() {
+            count += count_local_items(&item.path());
+        }
+    }
+    count
+}
+
+/// 删除本地文件或目录（目录递归删除），返回删除的条目总数。
+#[tauri::command]
+fn local_delete(paths: Vec<String>) -> Result<u64, String> {
+    let mut removed = 0u64;
+    for raw in paths {
+        let path = std::path::PathBuf::from(raw.trim());
+        if raw.trim().is_empty() || path.parent().is_none() {
+            return Err("不能删除根目录".to_string());
+        }
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| format!("无法访问 {}：{e}", path.display()))?;
+        removed += count_local_items(&path);
+        if meta.is_dir() {
+            std::fs::remove_dir_all(&path)
+                .map_err(|e| format!("删除目录 {} 失败：{e}", path.display()))?;
+        } else {
+            std::fs::remove_file(&path)
+                .map_err(|e| format!("删除文件 {} 失败：{e}", path.display()))?;
+        }
+    }
+    Ok(removed)
+}
+
+/// 在本地目录下新建文件夹，返回新目录路径。
+#[tauri::command]
+fn local_mkdir(parent: String, name: String) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+        return Err("名称不能为空，且不能包含路径分隔符".to_string());
+    }
+    let dir = std::path::PathBuf::from(parent.trim()).join(name);
+    std::fs::create_dir(&dir).map_err(|e| format!("无法创建目录 {}：{e}", dir.display()))?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
+/// 在系统文件管理器中显示本地文件或目录（Windows 资源管理器 / macOS Finder / Linux xdg-open）。
+#[tauri::command]
+fn local_reveal(path: String) -> Result<(), String> {
+    let target = std::path::PathBuf::from(path.trim());
+    if !target.exists() {
+        return Err(format!("路径不存在：{}", target.display()));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let arg = if target.is_dir() {
+            target.to_string_lossy().to_string()
+        } else {
+            format!("/select,{}", target.to_string_lossy())
+        };
+        std::process::Command::new("explorer")
+            .arg(arg)
+            .spawn()
+            .map_err(|e| format!("无法打开资源管理器：{e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("无法打开 Finder：{e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = if target.is_dir() {
+            target.clone()
+        } else {
+            target.parent().map(|p| p.to_path_buf()).unwrap_or(target.clone())
+        };
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("无法打开文件管理器：{e}"))?;
+    }
+    Ok(())
+}
+
 /// 解析命令行 / URL 参数中的连接目标：`[user@]host[:port]` 或 `ssh://user@host:port`。
 fn parse_open_target(args: &[String]) -> Option<OpenTarget> {
     let mut index = 1usize;
@@ -1155,49 +1360,67 @@ fn touch_profile(profile_id: &str, clear_password_required: bool) {
 
 /// 列出 FerroSSH 自己保存的会话（`~/.ferrossh/sessions.json`）。
 #[tauri::command]
-fn session_profiles_list() -> Result<Vec<SessionProfile>, String> {
-    SessionStore::load_default()
-        .map(|store| store.profiles)
-        .map_err(|e| e.to_string())
+async fn session_profiles_list() -> Result<Vec<SessionProfile>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        SessionStore::load_default()
+            .map(|store| store.profiles)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 新增或更新一条会话：空 id 由后端生成，createdAt 自动补齐，钥匙串条目名自动规范化。
 #[tauri::command]
-fn session_profile_save(profile: SessionProfile) -> Result<SessionProfile, String> {
-    let mut store = SessionStore::load_default().map_err(|e| e.to_string())?;
-    let saved = store.upsert(profile).map_err(|e| e.to_string())?;
-    store.save().map_err(|e| e.to_string())?;
-    Ok(saved)
+async fn session_profile_save(profile: SessionProfile) -> Result<SessionProfile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut store = SessionStore::load_default().map_err(|e| e.to_string())?;
+        let saved = store.upsert(profile).map_err(|e| e.to_string())?;
+        store.save().map_err(|e| e.to_string())?;
+        Ok(saved)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 删除一条保存的会话（不会删除系统钥匙串里的密码）。
 #[tauri::command]
-fn session_profile_delete(id: String) -> Result<(), String> {
-    let mut store = SessionStore::load_default().map_err(|e| e.to_string())?;
-    if store.remove(&id) {
-        store.save().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+async fn session_profile_delete(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut store = SessionStore::load_default().map_err(|e| e.to_string())?;
+        if store.remove(&id) {
+            store.save().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 从 `MobaXterm.ini` 导入会话（不导入密码 / 口令，按名称+主机+端口+用户去重）。
 #[tauri::command]
-fn session_import_mobaxterm(path: String) -> Result<ImportSummary, String> {
-    let mut store = SessionStore::load_default().map_err(|e| e.to_string())?;
-    let summary =
-        ssh_core::import_mobaxterm_file(&mut store, Path::new(&path)).map_err(|e| e.to_string())?;
-    if summary.imported > 0 {
-        store.save().map_err(|e| e.to_string())?;
-    }
-    Ok(summary)
+async fn session_import_mobaxterm(path: String) -> Result<ImportSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut store = SessionStore::load_default().map_err(|e| e.to_string())?;
+        let summary = ssh_core::import_mobaxterm_file(&mut store, Path::new(&path))
+            .map_err(|e| e.to_string())?;
+        if summary.imported > 0 {
+            store.save().map_err(|e| e.to_string())?;
+        }
+        Ok(summary)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ---------- M9：文件化配置（settings / keybindings / snippets / tasks / themes / workspaces） ----------
 
 /// 启动加载配置快照；首次运行（settings.json 不存在）且带旧版 localStorage 数据时自动迁移。
 #[tauri::command]
-fn config_load(legacy: Option<Value>) -> Result<appconfig::ConfigSnapshot, String> {
-    appconfig::load_or_migrate(legacy.as_ref())
+async fn config_load(legacy: Option<Value>) -> Result<appconfig::ConfigSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || appconfig::load_or_migrate(legacy.as_ref()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// 保存用户设置到 `settings.json`（与已有文件合并，保留未知字段）。
@@ -1441,6 +1664,7 @@ pub fn run() {
             sftp_list,
             sftp_download,
             sftp_upload,
+            sftp_cancel,
             forward_start,
             forward_stop,
             forward_list,
@@ -1449,6 +1673,9 @@ pub fn run() {
             sftp_delete_recursive,
             sftp_rename,
             local_list_dir,
+            local_delete,
+            local_mkdir,
+            local_reveal,
             take_launch_target,
             take_launch_workspace,
             session_profiles_list,

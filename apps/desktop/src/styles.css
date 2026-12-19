@@ -12,6 +12,11 @@
   --ok: #34d399;
   --warn: #fbbf24;
   --terminal-bg: #0f172a;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 18px;
   --radius: 8px;
   --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
 }
@@ -23,7 +28,7 @@
   --panel-2: #eef2f7;
   --border: #cbd5e1;
   --text: #0f172a;
-  --muted: #64748b;
+  --muted: #526074;
   --accent: #0284c7;
   --accent-strong: #0369a1;
   --danger: #dc2626;
@@ -61,13 +66,42 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  font-size: 13px;
+  font-size: var(--fs-md);
   overflow: hidden;
 }
 
 button {
   font-family: inherit;
   cursor: pointer;
+}
+
+/* 内联 SVG 图标：跟随文字颜色，与文字基线对齐 */
+.icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: -0.15em;
+}
+
+/* 纯图标按钮统一居中 */
+.tab-close,
+.tab-overflow-btn,
+.tab-split,
+.profile-del,
+.profile-edit,
+.sftp-dl,
+.snippet-del,
+.term-search-btn,
+.settings-reset,
+.group-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 键盘导航时的统一焦点环（鼠标点击不显示） */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .app {
@@ -149,11 +183,11 @@ button {
   color: #fff;
   font-family: var(--font-mono);
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--fs-md);
 }
 
 .brand-name {
-  font-size: 15px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   letter-spacing: 0.2px;
 }
@@ -164,7 +198,7 @@ button {
   border: none;
   border-radius: var(--radius);
   padding: 8px 14px;
-  font-size: 13px;
+  font-size: var(--fs-md);
   transition: background 0.15s ease;
 }
 
@@ -180,7 +214,7 @@ button {
 
 .btn-primary.small {
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .btn-ghost {
@@ -189,7 +223,7 @@ button {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 8px 14px;
-  font-size: 13px;
+  font-size: var(--fs-md);
 }
 
 .btn-ghost:hover:not(:disabled) {
@@ -203,7 +237,7 @@ button {
   border-radius: var(--radius);
   color: var(--text);
   padding: 7px 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   outline: none;
 }
 
@@ -216,7 +250,7 @@ button {
   align-items: center;
   justify-content: space-between;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.6px;
   margin-top: 4px;
@@ -226,7 +260,7 @@ button {
   background: none;
   border: none;
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   padding: 0;
 }
 
@@ -258,20 +292,20 @@ button {
 }
 
 .host-alias {
-  font-size: 13px;
+  font-size: var(--fs-md);
   font-weight: 500;
 }
 
 .host-meta {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 
 .host-empty,
 .sidebar-error {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   padding: 8px 4px;
 }
@@ -303,7 +337,7 @@ button {
   background: transparent;
   border: none;
   color: var(--muted);
-  font-size: 15px;
+  font-size: var(--fs-lg);
   line-height: 1;
   padding: 0 6px;
   border-radius: var(--radius);
@@ -316,18 +350,18 @@ button {
 
 .profile-group {
   margin-left: 6px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--muted);
 }
 
 .profile-hint {
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--warn);
 }
 
 .sidebar-note {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
   color: var(--text);
   background: var(--panel-2);
@@ -342,7 +376,7 @@ button {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--text);
 }
@@ -373,7 +407,7 @@ button {
   border-right: 1px solid var(--border);
   cursor: pointer;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
   user-select: none;
 }
@@ -399,7 +433,7 @@ button {
   background: none;
   border: none;
   color: var(--muted);
-  font-size: 15px;
+  font-size: var(--fs-lg);
   line-height: 1;
   padding: 2px 4px;
   border-radius: 4px;
@@ -414,7 +448,7 @@ button {
   background: none;
   border: none;
   color: var(--muted);
-  font-size: 18px;
+  font-size: var(--fs-xl);
   padding: 0 14px;
 }
 
@@ -450,13 +484,77 @@ button {
   padding: 8px 6px 4px 10px;
 }
 
+/* 渲染错误边界的兜底界面（替代整窗白屏） */
+.error-fallback {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px;
+  text-align: center;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.error-fallback h2 {
+  margin: 0;
+  font-size: var(--fs-xl);
+}
+
+.error-fallback-msg {
+  margin: 0;
+  max-width: 640px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  color: var(--danger);
+  word-break: break-word;
+}
+
+.error-fallback .muted {
+  max-width: 520px;
+  font-size: var(--fs-sm);
+}
+
+/* 断线横幅：显示在终端面板顶部，提供一键「重新连接」 */
+.term-disconnected {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  font-size: var(--fs-sm);
+}
+
+.term-disconnected-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--warn);
+}
+
+.term-disconnected .btn-primary.small {
+  flex: 0 0 auto;
+}
+
 /* 分屏时的面板标题条 */
 .pane-header {
   flex: 0 0 auto;
   height: 24px;
   line-height: 24px;
   padding: 0 10px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   background: var(--panel);
   border-bottom: 1px solid var(--border);
@@ -489,6 +587,59 @@ button {
   border-left: 1px solid var(--border);
 }
 
+/* 分屏聚焦高亮：当前接收输入的半屏加 1px 强调色描边（标题栏已有强调线） */
+.terminals.split .terminal-pane.focused {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* 分屏分隔条：可拖动调整左右比例，双击复位 50/50，支持方向键 */
+.split-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 6;
+  width: 11px;
+  margin-left: -5.5px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.split-divider::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--border);
+  transition:
+    background 120ms ease,
+    width 120ms ease;
+}
+
+.split-divider:hover::before,
+.split-divider.dragging::before,
+.split-divider:focus-visible::before {
+  width: 2px;
+  background: var(--accent);
+}
+
+.split-divider:focus-visible::before {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.terminals.split-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.terminals.split-resizing .terminal-pane {
+  pointer-events: none;
+}
+
 /* 终端内搜索条（Ctrl+Shift+F） */
 .term-search {
   position: absolute;
@@ -516,7 +667,7 @@ button {
   border-radius: 5px;
   color: var(--text);
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   outline: none;
 }
 
@@ -532,7 +683,7 @@ button {
   border: 1px solid transparent;
   border-radius: 5px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1;
 }
 
@@ -572,14 +723,14 @@ button {
   justify-content: space-between;
   gap: 8px;
   padding: 2px 4px 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   letter-spacing: 0.4px;
   color: var(--muted);
 }
 
 .menu-title .muted {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   letter-spacing: 0;
 }
 
@@ -595,7 +746,7 @@ button {
   border-radius: 6px;
   padding: 7px 9px;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .menu-item:hover,
@@ -610,13 +761,13 @@ button {
 
 .menu-item .muted {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .menu-empty {
   padding: 8px 6px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.5;
 }
 
@@ -659,13 +810,13 @@ button {
 }
 
 .snippet-name {
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .snippet-cmd {
   max-width: 100%;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -677,7 +828,7 @@ button {
   background: none;
   border: none;
   color: var(--muted);
-  font-size: 15px;
+  font-size: var(--fs-lg);
   padding: 0 6px;
   border-radius: 5px;
 }
@@ -702,7 +853,7 @@ button {
   border-radius: 6px;
   color: var(--text);
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   outline: none;
 }
 
@@ -714,13 +865,13 @@ button {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 
 .tab-split {
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 /* 端口转发弹窗 */
@@ -740,7 +891,7 @@ button {
   color: var(--muted);
   border-radius: 6px;
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .fwd-tab:hover {
@@ -781,7 +932,7 @@ button {
 .fwd-kind {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   padding: 1px 6px;
   border-radius: 4px;
   background: rgba(56, 189, 248, 0.15);
@@ -802,7 +953,7 @@ button {
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -817,6 +968,11 @@ button {
 .badge.split {
   background: rgba(56, 189, 248, 0.15);
   color: var(--accent);
+}
+
+.badge.transfer {
+  background: rgba(52, 211, 153, 0.15);
+  color: var(--ok);
 }
 
 .empty-state {
@@ -842,6 +998,14 @@ button {
   margin: 0 0 6px;
 }
 
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 4px 0 6px;
+}
+
 .statusbar {
   display: flex;
   align-items: center;
@@ -850,7 +1014,7 @@ button {
   padding: 0 12px;
   background: var(--panel);
   border-top: 1px solid var(--border);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   /* 不裁剪：通知中心弹层向上溢出显示在终端之上 */
   overflow: visible;
@@ -866,7 +1030,7 @@ button {
 .badge {
   padding: 1px 7px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .badge.connected {
@@ -905,7 +1069,7 @@ button {
 
 .modal h2 {
   margin: 0 0 4px;
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-weight: 600;
 }
 
@@ -913,7 +1077,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 
@@ -930,7 +1094,7 @@ button {
   border-radius: var(--radius);
   color: var(--text);
   padding: 8px 10px;
-  font-size: 13px;
+  font-size: var(--fs-md);
   outline: none;
 }
 
@@ -957,7 +1121,7 @@ button {
   color: var(--danger);
   border-radius: var(--radius);
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
@@ -965,14 +1129,14 @@ button {
 
 .modal-text {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-md);
   line-height: 1.6;
   color: var(--text);
 }
 
 .fingerprint {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -985,14 +1149,14 @@ button {
 
 .modal-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--muted);
 }
 
 .modal-hint code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -1019,7 +1183,7 @@ button {
   color: var(--muted);
   border-radius: 6px;
   padding: 3px 10px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-family: var(--font-mono);
 }
 
@@ -1037,6 +1201,23 @@ button {
 .tabbar-toggle:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+/* 工具栏分组：视图（分屏 / SFTP）｜会话工具（广播 / 片段 / 转发）｜全局（命令） */
+.tabbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+}
+
+.tabbar-group + .tabbar-group {
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+
+.tabbar-group .tabbar-toggle {
+  margin-right: 0;
 }
 
 .workspace-body {
@@ -1076,7 +1257,7 @@ button {
 }
 
 .sftp-title {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   color: var(--text);
 }
@@ -1092,7 +1273,7 @@ button {
   color: var(--text);
   border-radius: 6px;
   padding: 4px 9px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .sftp-btn:hover:not(:disabled) {
@@ -1124,7 +1305,7 @@ button {
   border: 1px solid var(--border);
   border-radius: 6px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1138,7 +1319,7 @@ button {
   border: 1px solid rgba(248, 113, 113, 0.35);
   border-radius: 6px;
   color: var(--danger);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
   word-break: break-all;
 }
@@ -1158,7 +1339,7 @@ button {
   gap: 8px;
   padding: 6px 8px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   cursor: pointer;
   min-width: 0;
 }
@@ -1177,11 +1358,12 @@ button {
 }
 
 .sftp-kind {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.5px;
-  padding: 1px 4px;
-  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  border-radius: 4px;
   flex: 0 0 auto;
 }
 
@@ -1195,6 +1377,33 @@ button {
   color: var(--muted);
 }
 
+.sftp-sort-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px 6px;
+  flex: 0 0 auto;
+}
+
+.sftp-sort-btn {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  padding: 2px 6px;
+}
+
+.sftp-sort-btn:hover {
+  color: var(--text);
+}
+
+.sftp-sort-btn.active {
+  color: var(--accent);
+  border-color: var(--border);
+  background: var(--panel-2);
+}
+
 .sftp-name {
   flex: 1;
   overflow: hidden;
@@ -1205,7 +1414,7 @@ button {
 .sftp-size {
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   flex: 0 0 auto;
 }
 
@@ -1213,7 +1422,7 @@ button {
   background: none;
   border: none;
   color: var(--accent);
-  font-size: 14px;
+  font-size: var(--fs-md);
   line-height: 1;
   padding: 0 4px;
   flex: 0 0 auto;
@@ -1226,7 +1435,7 @@ button {
 .sftp-empty {
   padding: 16px 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .sftp-progress {
@@ -1238,7 +1447,7 @@ button {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   margin-bottom: 4px;
 }
@@ -1264,8 +1473,164 @@ button {
 
 .sftp-drop-hint {
   padding: 4px 10px 8px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
+}
+
+/* SFTP 传输中心（U14 / U23 基础版） */
+.sftp-transfers {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  max-height: 42%;
+}
+
+.sftp-transfers-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  flex: 0 0 auto;
+}
+
+.sftp-transfers-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: none;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.sftp-transfers-toggle .icon {
+  transition: transform 120ms ease;
+}
+
+.sftp-transfers-toggle .icon.collapsed {
+  transform: rotate(-90deg);
+}
+
+.sftp-transfers-summary {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sftp-transfers-action {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  padding: 1px 6px;
+  flex: 0 0 auto;
+}
+
+.sftp-transfers-action:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.sftp-transfers-list {
+  overflow-y: auto;
+  max-height: 150px;
+  padding: 0 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sftp-transfers-empty {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  padding: 2px 0 4px;
+}
+
+.sftp-transfer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: var(--fs-xs);
+  min-width: 0;
+}
+
+.sftp-transfer-dir {
+  display: inline-flex;
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.sftp-transfer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sftp-transfer-meta {
+  flex: 0 0 auto;
+  max-width: 130px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sftp-transfer.error .sftp-transfer-meta {
+  color: var(--danger);
+}
+
+.sftp-transfer.done .sftp-transfer-meta {
+  color: var(--ok);
+}
+
+.sftp-transfer.cancelled .sftp-transfer-meta {
+  color: var(--warn);
+}
+
+.sftp-transfer-track {
+  position: absolute;
+  left: 18px;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--bg);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.sftp-transfer-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.15s linear;
+}
+
+.sftp-transfer-btn {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: none;
+  color: var(--muted);
+  padding: 2px;
+  flex: 0 0 auto;
+}
+
+.sftp-transfer-btn:hover {
+  color: var(--accent);
 }
 
 /* 滚动条 */
@@ -1291,7 +1656,7 @@ button {
 
 .profile-recent {
   margin-left: 6px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--ok);
   border: 1px solid rgba(52, 211, 153, 0.4);
@@ -1324,18 +1689,18 @@ button {
 }
 
 .restored-title {
-  font-size: 15px;
+  font-size: var(--fs-lg);
   font-weight: 600;
 }
 
 .restored-meta {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 
 .restored-hint {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--muted);
 }
@@ -1376,12 +1741,12 @@ button {
 }
 
 .sftp-op-title {
-  font-size: 13px;
+  font-size: var(--fs-md);
   font-weight: 600;
 }
 
 .sftp-op-text {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--muted);
   word-break: break-all;
@@ -1394,7 +1759,7 @@ button {
   border-radius: 6px;
   color: var(--text);
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   outline: none;
 }
 
@@ -1412,13 +1777,100 @@ button {
   margin: 0;
 }
 
+/* U23：同名文件冲突确认 */
+.sftp-conflict {
+  gap: 10px;
+}
+
+.sftp-conflict-list {
+  margin: 0;
+  padding: 6px 8px;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: var(--fs-sm);
+  max-height: 140px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sftp-conflict-list li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sftp-conflict-more {
+  color: var(--muted);
+}
+
+.sftp-conflict-actions {
+  flex-wrap: wrap;
+}
+
+/* U23：设置项单位提示 */
+.settings-unit {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
 /* ---------- M8：设置 / 主题 / 侧栏分组 / SFTP 增强 ---------- */
 
 /* 设置弹窗 */
 .modal.settings-modal {
-  width: 580px;
+  width: 680px;
   max-height: calc(100vh - 48px);
   overflow-y: auto;
+}
+
+/* 设置分类导航（U27）：左侧分类 + 右侧内容；搜索时跨分类展示命中项 */
+.settings-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.settings-nav {
+  flex: 0 0 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 12px;
+}
+
+.settings-nav-btn {
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.settings-nav-btn:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.settings-nav-btn.active {
+  color: var(--accent);
+  background: rgba(56, 189, 248, 0.14);
+  font-weight: 600;
+}
+
+.settings-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-content .settings-section:first-child {
+  border-top: none;
+  padding-top: 12px;
 }
 
 .settings-section {
@@ -1435,7 +1887,7 @@ button {
 }
 
 .settings-title {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--muted);
   letter-spacing: 0.4px;
@@ -1449,7 +1901,7 @@ button {
 
 .settings-label {
   flex: 0 0 72px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 
@@ -1467,7 +1919,7 @@ button {
   border-right: 1px solid var(--border);
   color: var(--muted);
   padding: 6px 12px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 
@@ -1491,7 +1943,7 @@ button {
   border-radius: 6px;
   color: var(--text);
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   outline: none;
 }
 
@@ -1507,12 +1959,12 @@ button {
   flex: 1;
   min-width: 0;
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .btn-ghost.small {
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 
@@ -1525,7 +1977,7 @@ button {
 }
 
 .color-tags-label {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   margin-right: 2px;
 }
@@ -1542,7 +1994,7 @@ button {
 .color-swatch.none {
   background: var(--bg);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   border-color: var(--border);
   display: inline-flex;
   align-items: center;
@@ -1579,7 +2031,7 @@ button {
   background: transparent;
   border: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   padding: 5px 6px;
   border-radius: 6px;
   text-align: left;
@@ -1592,7 +2044,7 @@ button {
 
 .group-caret {
   width: 10px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   flex: 0 0 auto;
 }
 
@@ -1606,7 +2058,7 @@ button {
 
 .group-count {
   flex: 0 0 auto;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   background: var(--panel-2);
   border-radius: 999px;
@@ -1634,16 +2086,16 @@ button {
   justify-content: space-between;
   padding-top: 8px;
   border-top: 1px solid var(--border);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .sidebar-settings {
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .sidebar-version {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-xs);
 }
 
 /* SFTP 双栏 / 面包屑 / 收藏 / 右键菜单 / 权限与时间 */
@@ -1693,6 +2145,41 @@ button {
   min-width: 0;
 }
 
+.sftp-path-edit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.sftp-path-input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  outline: none;
+}
+
+.sftp-icon-btn {
+  background: none;
+  border: none;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+}
+
+.sftp-icon-btn:hover {
+  color: var(--accent);
+  background: var(--panel-2);
+}
+
 .sftp-crumbs {
   display: flex;
   align-items: center;
@@ -1722,7 +2209,7 @@ button {
   border: none;
   color: var(--accent);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   padding: 0 2px;
 }
 
@@ -1738,7 +2225,7 @@ button {
   background: none;
   border: none;
   color: var(--muted);
-  font-size: 15px;
+  font-size: var(--fs-lg);
   padding: 0 2px;
   line-height: 1;
   flex: 0 0 auto;
@@ -1754,7 +2241,7 @@ button {
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   padding: 3px 4px;
   outline: none;
   flex: 0 0 auto;
@@ -1775,7 +2262,7 @@ button {
   border: 1px solid rgba(52, 211, 153, 0.35);
   border-radius: 6px;
   color: var(--ok);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
   word-break: break-all;
 }
@@ -1788,7 +2275,7 @@ button {
 .sftp-time {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 
@@ -1811,7 +2298,7 @@ button {
   border: none;
   color: var(--text);
   text-align: left;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   padding: 6px 8px;
   border-radius: 5px;
   white-space: nowrap;
@@ -1837,7 +2324,7 @@ button {
 }
 
 .sftp-op-count {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--warn);
   line-height: 1.5;
 }
@@ -1854,7 +2341,7 @@ button {
 .sftp-local-empty {
   padding: 16px 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 :root[data-theme="light"] ::-webkit-scrollbar-thumb {
@@ -1868,13 +2355,13 @@ button {
 /* ================= M9–M11：文件化配置 / 命令面板 / 快捷键 / 工作区 / 状态栏 ================= */
 
 .empty-hint {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 
 .empty-hint kbd {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   padding: 1px 5px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -1892,7 +2379,7 @@ button {
 }
 
 .tab-pin {
-  font-size: 9px;
+  font-size: var(--fs-xs);
   color: var(--accent);
   line-height: 1;
 }
@@ -1907,7 +2394,7 @@ button {
   border: 1px solid var(--accent);
   border-radius: 4px;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   padding: 1px 5px;
   outline: none;
 }
@@ -1917,7 +2404,7 @@ button {
   border: none;
   border-left: 1px solid var(--border);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   padding: 0 10px;
 }
 
@@ -1981,7 +2468,7 @@ button {
 }
 
 .tab-list-pin {
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -2012,7 +2499,7 @@ button {
 
 .menu-key {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 
@@ -2041,7 +2528,7 @@ button {
   border-bottom: 1px solid var(--border);
   background: transparent;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-md);
   padding: 12px 14px;
   outline: none;
 }
@@ -2065,7 +2552,7 @@ button {
   border-radius: 6px;
   padding: 8px 10px;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .palette-item.active {
@@ -2081,7 +2568,7 @@ button {
 .palette-cat {
   flex: 0 0 auto;
   min-width: 56px;
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 
@@ -2095,14 +2582,14 @@ button {
 
 .palette-detail {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   margin-left: 6px;
 }
 
 .palette-key {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 
@@ -2110,13 +2597,13 @@ button {
   padding: 18px;
   text-align: center;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .palette-hint {
   padding: 6px 12px;
   border-top: 1px solid var(--border);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 
@@ -2146,7 +2633,7 @@ button {
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   padding: 5px 8px;
   outline: none;
 }
@@ -2156,7 +2643,7 @@ button {
 }
 
 .kb-hint {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   line-height: 1.55;
   margin-bottom: 8px;
@@ -2166,7 +2653,7 @@ button {
 .settings-note code,
 .ws-hint code {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--text);
   background: var(--panel-2);
   border-radius: 4px;
@@ -2174,7 +2661,7 @@ button {
 }
 
 .kb-error {
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--danger);
   margin-bottom: 6px;
 }
@@ -2196,7 +2683,7 @@ button {
   gap: 10px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .kb-row:last-child {
@@ -2206,7 +2693,7 @@ button {
 .kb-head {
   background: var(--panel-2);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   flex: 0 0 auto;
 }
 
@@ -2224,7 +2711,7 @@ button {
 
 .kb-cat {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   margin-right: 6px;
 }
 
@@ -2242,7 +2729,7 @@ button {
   border-radius: 5px;
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   padding: 2px 7px;
 }
 
@@ -2259,21 +2746,48 @@ button {
 
 .kb-recording {
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
 }
 
 .kb-alt {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
+}
+
+.kb-default {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.kb-row.conflict {
+  background: rgba(248, 113, 113, 0.08);
+  box-shadow: inset 2px 0 0 var(--danger);
 }
 
 .kb-conflict {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
+}
+
+.kb-replace {
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  border-radius: 4px;
+  color: var(--danger);
+  font-size: var(--fs-xs);
+  padding: 1px 6px;
+}
+
+.kb-replace:hover {
+  background: rgba(248, 113, 113, 0.26);
 }
 
 .kb-source {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 
@@ -2289,7 +2803,7 @@ button {
 
 .kb-foot-hint {
   margin-right: auto;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 /* ---------- 工作区 / 输入弹窗 ---------- */
@@ -2300,7 +2814,7 @@ button {
 }
 
 .ws-hint {
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   line-height: 1.55;
   margin-bottom: 10px;
@@ -2318,7 +2832,7 @@ button {
   padding: 18px 10px;
   text-align: center;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .ws-row {
@@ -2337,7 +2851,7 @@ button {
 }
 
 .ws-name {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2345,7 +2859,7 @@ button {
 }
 
 .ws-meta {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   margin-top: 2px;
   overflow: hidden;
@@ -2355,7 +2869,7 @@ button {
 
 .ws-file {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-xs);
 }
 
 .ws-actions {
@@ -2370,7 +2884,7 @@ button {
 
 .prompt-label {
   display: block;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   margin-bottom: 6px;
 }
@@ -2381,13 +2895,34 @@ button {
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-md);
   padding: 8px 10px;
   outline: none;
 }
 
 .prompt-input:focus {
   border-color: var(--accent);
+}
+
+/* 多行粘贴确认弹窗（U21） */
+.modal.paste-modal {
+  width: 480px;
+}
+
+.paste-preview {
+  margin: 10px 0;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text);
 }
 
 /* ---------- 设置弹窗新增 ---------- */
@@ -2408,7 +2943,7 @@ button {
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   padding: 5px 8px;
   outline: none;
 }
@@ -2422,7 +2957,7 @@ button {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   padding: 6px 8px;
   margin-bottom: 8px;
@@ -2457,7 +2992,7 @@ button {
   background: transparent;
   border: none;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--fs-md);
   line-height: 1;
   padding: 2px 5px;
   border-radius: 4px;
@@ -2479,9 +3014,20 @@ button {
   accent-color: var(--accent);
 }
 
+.settings-font select {
+  min-width: 150px;
+}
+
+.settings-font .settings-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: var(--fs-sm);
+}
+
 .settings-font-value {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   min-width: 34px;
 }
@@ -2491,7 +3037,7 @@ button {
 }
 
 .settings-note {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   line-height: 1.6;
 }
@@ -2525,6 +3071,70 @@ button {
   color: var(--text);
 }
 
+.status-host-wrap {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+button.status-host {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+button.status-host:hover {
+  color: var(--accent);
+}
+
+/* 指纹详情弹层：fixed 定位避免被状态栏的 overflow 裁剪 */
+.fp-popover {
+  position: fixed;
+  left: 12px;
+  bottom: 34px;
+  z-index: 45;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  white-space: normal;
+}
+
+.fp-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.fp-value {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--accent);
+  word-break: break-all;
+  user-select: all;
+}
+
+.fp-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.fp-hint {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
 .status-cwd {
   flex: 0 1 auto;
   min-width: 0;
@@ -2539,7 +3149,7 @@ button {
   background: transparent;
   border: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   padding: 3px 7px;
   border-radius: 5px;
   white-space: nowrap;
@@ -2577,7 +3187,7 @@ button {
   justify-content: space-between;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 
@@ -2592,7 +3202,7 @@ button {
   gap: 8px;
   padding: 7px 10px;
   border-bottom: 1px solid var(--border);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--text);
   line-height: 1.45;
 }
@@ -2616,7 +3226,7 @@ button {
 .notif-time {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   padding-top: 1px;
 }
@@ -2630,7 +3240,7 @@ button {
   padding: 18px;
   text-align: center;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .toast {
@@ -2644,7 +3254,7 @@ button {
   background: var(--panel);
   border: 1px solid var(--border);
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.45;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
   cursor: pointer;

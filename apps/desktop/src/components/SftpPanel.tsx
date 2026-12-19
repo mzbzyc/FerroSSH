@@ -12,6 +12,35 @@ import { downloadDir } from "@tauri-apps/api/path";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import * as api from "../api";
 import type { Settings } from "../settings";
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconChevronDown,
+  IconClose,
+  IconDownload,
+  IconEdit,
+  IconFile,
+  IconFolder,
+  IconReset,
+} from "./Icon";
+import { Menu } from "./Menu";
+import {
+  sortSftpEntries,
+  type SftpSortDir,
+  type SftpSortKey,
+} from "../sftpSort";
+import {
+  createTransferTask,
+  nextQueuedTask,
+  planTransfers,
+  summarizeTransfers,
+  type ConflictPolicy,
+  type TransferDirection,
+  type TransferPlanItem,
+  type TransferTask,
+} from "../transferQueue";
+import { collectUploadTree } from "../uploadTree";
+import { collectDownloadTree } from "../downloadTree";
 import type {
   LocalEntry,
   LocalListing,
@@ -40,7 +69,9 @@ interface Props {
 type SftpOp =
   | { kind: "mkdir" }
   | { kind: "rename"; entry: SftpEntry }
-  | { kind: "delete"; entries: SftpEntry[] };
+  | { kind: "delete"; entries: SftpEntry[] }
+  | { kind: "local-mkdir" }
+  | { kind: "local-delete"; entries: LocalEntry[] };
 
 interface DeleteCount {
   files: number;
@@ -51,6 +82,53 @@ interface DeleteCount {
 function joinRemote(dir: string, name: string): string {
   if (dir.endsWith("/")) return dir + name;
   return `${dir}/${name}`;
+}
+
+/** 文件列表排序条：名称 / 大小 / 时间，点击同一项切换升序 / 降序 */
+function SortBar({
+  sortKey,
+  sortDir,
+  onChange,
+}: {
+  sortKey: SftpSortKey;
+  sortDir: SftpSortDir;
+  onChange: (key: SftpSortKey, dir: SftpSortDir) => void;
+}) {
+  const options: { key: SftpSortKey; label: string }[] = [
+    { key: "name", label: "名称" },
+    { key: "size", label: "大小" },
+    { key: "modified", label: "时间" },
+  ];
+  return (
+    <div className="sftp-sort-bar" role="group" aria-label="文件排序">
+      {options.map((option) => {
+        const active = sortKey === option.key;
+        return (
+          <button
+            key={option.key}
+            type="button"
+            className={`sftp-sort-btn ${active ? "active" : ""}`}
+            aria-pressed={active}
+            title={
+              active
+                ? `按${option.label}${sortDir === "asc" ? "升序" : "降序"}，点击切换方向`
+                : `按${option.label}排序`
+            }
+            onClick={() => {
+              if (active) {
+                onChange(option.key, sortDir === "asc" ? "desc" : "asc");
+              } else {
+                onChange(option.key, option.key === "name" ? "asc" : "desc");
+              }
+            }}
+          >
+            {option.label}
+            {active && (sortDir === "asc" ? " ↑" : " ↓")}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 function joinLocal(dir: string, name: string): string {
@@ -155,6 +233,24 @@ export function SftpPanel({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState<SftpProgressEvent | null>(null);
+  // U14：传输中心（队列 + 进度汇总）
+  const [transfers, setTransfers] = useState<TransferTask[]>([]);
+  const [queueOpen, setQueueOpen] = useState(true);
+  /** 待用户确认的同名文件冲突批次（策略为「每次询问」时） */
+  const [conflict, setConflict] = useState<{
+    direction: TransferDirection;
+    items: TransferPlanItem[];
+    existing: string[];
+    /** 传输前需要创建的目录数（上传为远端目录，下载为本地目录） */
+    dirCount: number;
+    /** 传输前准备动作（创建目录，已存在时忽略错误） */
+    prepare?: () => Promise<void>;
+    reload: () => Promise<void> | void;
+  } | null>(null);
+  const transfersRef = useRef<TransferTask[]>([]);
+  const runningRef = useRef(false);
+  const runningIdRef = useRef<string | null>(null);
+  const resolversRef = useRef(new Map<string, (task: TransferTask) => void>());
   const [dragging, setDragging] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -183,13 +279,28 @@ export function SftpPanel({
   const [localListing, setLocalListing] = useState<LocalListing | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localLoading, setLocalLoading] = useState(false);
-  const [localSelected, setLocalSelected] = useState<string | null>(null);
+  const [localSelected, setLocalSelected] = useState<string[]>([]);
   const [localBusy, setLocalBusy] = useState(false);
+  const [localMenu, setLocalMenu] = useState<{
+    x: number;
+    y: number;
+    entry: LocalEntry | null;
+  } | null>(null);
+  const localAnchorRef = useRef<number | null>(null);
 
   const pathRef = useRef(".");
   const anchorRef = useRef<number | null>(null);
   const localPathRef = useRef<string | null>(null);
   const requestedRef = useRef<string | null>(null);
+  /** 远端家目录（用于路径输入框展开 `~`）；首次以 "." 打开时记录 */
+  const homeRef = useRef<string | null>(null);
+  const [editingPath, setEditingPath] = useState(false);
+  const [pathInput, setPathInput] = useState("");
+  const pathInputRef = useRef<HTMLInputElement | null>(null);
+  const [sortKey, setSortKey] = useState<SftpSortKey>("name");
+  const [sortDir, setSortDir] = useState<SftpSortDir>("asc");
+  const [localSortKey, setLocalSortKey] = useState<SftpSortKey>("name");
+  const [localSortDir, setLocalSortDir] = useState<SftpSortDir>("asc");
   const onHomeRef = useRef(onHome);
   onHomeRef.current = onHome;
   const onCdRef = useRef(onCdInTerminal);
@@ -243,6 +354,7 @@ export function SftpPanel({
         setError(null);
         if (target === "." && !homeReportedRef.current) {
           homeReportedRef.current = true;
+          homeRef.current = listing.path;
           onHomeRef.current?.(listing.path);
         }
       } catch (err) {
@@ -299,6 +411,32 @@ export function SftpPanel({
     [load],
   );
 
+  // U26：路径输入框（Ctrl+L / 编辑按钮），支持 `~` 展开与粘贴路径后回车直达
+  const startEditPath = useCallback(() => {
+    setPathInput(pathRef.current);
+    setEditingPath(true);
+    window.requestAnimationFrame(() => {
+      pathInputRef.current?.focus();
+      pathInputRef.current?.select();
+    });
+  }, []);
+
+  const submitPath = () => {
+    const raw = pathInput.trim();
+    setEditingPath(false);
+    if (!raw) return;
+    let target = raw;
+    if (raw === "~" || raw.startsWith("~/")) {
+      const home = homeRef.current;
+      if (!home) {
+        setError("无法解析 ~：尚未获取远端家目录，请使用绝对路径");
+        return;
+      }
+      target = raw === "~" ? home : joinRemote(home, raw.slice(2));
+    }
+    navigate(target);
+  };
+
   const applyFollow = (next: boolean) => {
     setFollow(next);
     onFollowChangeRef.current(next);
@@ -328,13 +466,165 @@ export function SftpPanel({
     return () => window.removeEventListener("ferrossh-sftp-toggle-follow", handler);
   }, []);
 
-  // 传输进度
+  // ---------- 传输队列（串行执行，进度事件归属当前运行任务） ----------
+  const updateTransfers = useCallback(
+    (updater: (list: TransferTask[]) => TransferTask[]) => {
+      const next = updater(transfersRef.current);
+      transfersRef.current = next;
+      setTransfers(next);
+    },
+    [],
+  );
+
+  const runQueue = useCallback(
+    async function run(): Promise<void> {
+      if (runningRef.current) return;
+      runningRef.current = true;
+      try {
+        for (;;) {
+          const next = nextQueuedTask(transfersRef.current);
+          if (!next) break;
+          runningIdRef.current = next.id;
+          updateTransfers((list) =>
+            list.map((task) =>
+              task.id === next.id
+                ? { ...task, status: "running", done: 0, total: 0, error: undefined }
+                : task,
+            ),
+          );
+          let finished: TransferTask;
+          try {
+            const options = {
+              transferId: next.id,
+              rateLimit:
+                settings.sftpRateLimitKB > 0 ? settings.sftpRateLimitKB * 1024 : undefined,
+            };
+            if (next.direction === "upload") {
+              await api.sftpUpload(sessionId, next.local, next.remote, options);
+            } else {
+              await api.sftpDownload(sessionId, next.remote, next.local, options);
+            }
+            finished = { ...next, status: "done" };
+            updateTransfers((list) =>
+              list.map((task) =>
+                task.id === next.id
+                  ? { ...task, status: "done", done: task.total || task.done }
+                  : task,
+              ),
+            );
+          } catch (err) {
+            const message = String(err);
+            const cancelled = message.includes("传输已取消");
+            finished = cancelled
+              ? { ...next, status: "cancelled", error: undefined }
+              : { ...next, status: "error", error: message };
+            updateTransfers((list) =>
+              list.map((task) =>
+                task.id === next.id
+                  ? cancelled
+                    ? { ...task, status: "cancelled", error: undefined }
+                    : { ...task, status: "error", error: message }
+                  : task,
+              ),
+            );
+          }
+          runningIdRef.current = null;
+          const resolve = resolversRef.current.get(next.id);
+          resolversRef.current.delete(next.id);
+          resolve?.(finished);
+        }
+      } finally {
+        runningRef.current = false;
+        if (nextQueuedTask(transfersRef.current)) void run();
+      }
+    },
+    [sessionId, settings.sftpRateLimitKB, updateTransfers],
+  );
+
+  /** 入队一条传输任务，返回在任务结束（成功 / 失败）时 resolve 的 Promise */
+  const enqueueTransfer = useCallback(
+    (
+      direction: TransferDirection,
+      local: string,
+      remote: string,
+      name?: string,
+    ): Promise<TransferTask> => {
+      const task = createTransferTask(direction, local, remote, name);
+      return new Promise<TransferTask>((resolve) => {
+        resolversRef.current.set(task.id, resolve);
+        updateTransfers((list) => [...list, task]);
+        void runQueue();
+      });
+    },
+    [runQueue, updateTransfers],
+  );
+
+  const retryTask = useCallback(
+    (id: string) => {
+      updateTransfers((list) =>
+        list.map((task) =>
+          task.id === id
+            ? { ...task, status: "queued", done: 0, total: 0, error: undefined }
+            : task,
+        ),
+      );
+      void runQueue();
+    },
+    [runQueue, updateTransfers],
+  );
+
+  const retryFailed = useCallback(() => {
+    updateTransfers((list) =>
+      list.map((task) =>
+        task.status === "error"
+          ? { ...task, status: "queued", done: 0, total: 0, error: undefined }
+          : task,
+      ),
+    );
+    void runQueue();
+  }, [runQueue, updateTransfers]);
+
+  const removeQueued = useCallback(
+    (id: string) => {
+      const task = transfersRef.current.find((item) => item.id === id);
+      if (!task || task.status !== "queued") return;
+      updateTransfers((list) => list.filter((item) => item.id !== id));
+      const resolve = resolversRef.current.get(id);
+      resolversRef.current.delete(id);
+      resolve?.({ ...task, status: "error", error: "已从队列移除" });
+    },
+    [updateTransfers],
+  );
+
+  /** 取消运行中的传输（通知后端设置取消标志，任务在下一个分块边界结束为「已取消」） */
+  const cancelTask = useCallback((id: string) => {
+    const task = transfersRef.current.find((item) => item.id === id);
+    if (!task || task.status !== "running") return;
+    void api.sftpCancel(id).catch(() => {});
+  }, []);
+
+  const clearFinished = useCallback(() => {
+    updateTransfers((list) =>
+      list.filter((task) => task.status === "queued" || task.status === "running"),
+    );
+  }, [updateTransfers]);
+
+  // 传输进度：更新底部进度条与当前运行任务的字节数
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void api
       .onSftpProgress((ev) => {
-        if (ev.sessionId === sessionId) setProgress(ev);
+        if (ev.sessionId !== sessionId) return;
+        setProgress(ev);
+        const runningId = runningIdRef.current;
+        if (runningId) {
+          updateTransfers((list) =>
+            list.map((task) =>
+              task.id === runningId ? { ...task, done: ev.done, total: ev.total } : task,
+            ),
+          );
+        }
       })
       .then((un) => {
         if (disposed) un();
@@ -344,25 +634,120 @@ export function SftpPanel({
       disposed = true;
       unlisten?.();
     };
-  }, [sessionId]);
+  }, [sessionId, updateTransfers]);
+
+  /** 按冲突策略执行一批传输并汇总结果（U23：覆盖 / 跳过 / 重命名） */
+  const runTransferPlan = useCallback(
+    async (
+      direction: TransferDirection,
+      items: TransferPlanItem[],
+      policy: ConflictPolicy,
+      existing: string[],
+      reload: () => Promise<void> | void,
+      prepare?: () => Promise<void>,
+      dirCount = 0,
+    ) => {
+      // 整目录传输：先按父目录在前创建目标目录（已存在时忽略错误）
+      if (prepare) await prepare();
+      const { tasks, skipped } = planTransfers(direction, items, policy, existing);
+      const pending = tasks.map((task) =>
+        enqueueTransfer(direction, task.local, task.remote, task.name),
+      );
+      const results = await Promise.all(pending);
+      const done = results.filter((task) => task.status === "done").length;
+      const failed = results.find((task) => task.status === "error");
+      if (failed) {
+        setError(
+          `${direction === "upload" ? "上传" : "下载"} ${failed.name} 失败：${
+            failed.error ?? "未知错误"
+          }`,
+        );
+      } else {
+        setError(null);
+      }
+      const verb = direction === "upload" ? "上传" : "下载";
+      if (skipped > 0) {
+        showNotice(`已跳过 ${skipped} 个同名文件${done > 0 ? `，${verb} ${done} 个` : ""}`);
+      } else if (done > 0) {
+        showNotice(`已${verb} ${done} 个文件${dirCount > 0 ? `（${dirCount} 个目录）` : ""}`);
+      } else if (dirCount > 0) {
+        showNotice(`已在${direction === "upload" ? "远端" : "本地"}创建 ${dirCount} 个目录`);
+      }
+      await reload();
+    },
+    [enqueueTransfer, showNotice],
+  );
+
+  const chooseConflict = (policy: ConflictPolicy) => {
+    const pending = conflict;
+    if (!pending) return;
+    setConflict(null);
+    void runTransferPlan(
+      pending.direction,
+      pending.items,
+      policy,
+      pending.existing,
+      pending.reload,
+      pending.prepare,
+      pending.dirCount,
+    );
+  };
+
+  // 冲突弹窗支持 Esc 取消
+  useEffect(() => {
+    if (!conflict) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setConflict(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [conflict]);
 
   const uploadPaths = useCallback(
     async (localPaths: string[], targetDir: string) => {
-      let uploaded = 0;
-      for (const localPath of localPaths) {
-        const name = localPath.split(/[\\/]/).pop() ?? "file";
-        try {
-          await api.sftpUpload(sessionId, localPath, joinRemote(targetDir, name));
-          uploaded += 1;
-          setError(null);
-        } catch (err) {
-          setError(`上传 ${name} 失败：${String(err)}`);
+      const plan = await collectUploadTree({
+        localPaths,
+        targetDir,
+        joinLocal,
+        joinRemote,
+        listLocal: (path) => api.localListDir(path),
+        listRemote: (path) => api.sftpList(sessionId, path),
+      }).catch((err) => {
+        setError(`扫描本地文件失败：${String(err)}`);
+        return null;
+      });
+      if (!plan) return;
+      const items = plan.items;
+      const reload = () => load(targetDir, { keepSelection: true });
+      const prepare = async () => {
+        for (const dir of plan.dirs) {
+          await api.sftpMkdir(sessionId, dir).catch(() => {});
         }
+      };
+      if (items.some((item) => item.conflict) && settings.sftpConflictPolicy === "ask") {
+        setConflict({
+          direction: "upload",
+          items,
+          existing: plan.existingNames,
+          dirCount: plan.dirs.length,
+          prepare,
+          reload,
+        });
+        return;
       }
-      if (uploaded > 0) showNotice(`已上传 ${uploaded} 个文件到 ${targetDir}`);
-      await load(targetDir, { keepSelection: true });
+      const policy: ConflictPolicy =
+        settings.sftpConflictPolicy === "ask" ? "overwrite" : settings.sftpConflictPolicy;
+      await runTransferPlan(
+        "upload",
+        items,
+        policy,
+        plan.existingNames,
+        reload,
+        prepare,
+        plan.dirs.length,
+      );
     },
-    [sessionId, load, showNotice],
+    [sessionId, settings.sftpConflictPolicy, load, runTransferPlan],
   );
 
   // 拖拽本地文件到窗口上传到当前目录
@@ -405,25 +790,26 @@ export function SftpPanel({
     }
   };
 
-  const download = async (entry: SftpEntry) => {
+  const pickAndUploadDir = async () => {
     try {
-      const remote = joinRemote(pathRef.current, entry.name);
-      let target: string | null;
-      if (settings.downloadMode === "dir") {
-        let dir = settings.downloadDir.trim();
-        if (!dir) dir = await downloadDir();
-        if (!dir) throw new Error("未找到下载目录，请在设置中指定下载目录");
-        target = joinLocal(dir, entry.name);
-      } else {
-        target = await save({ defaultPath: entry.name });
-        if (!target) return;
-      }
-      await api.sftpDownload(sessionId, remote, target);
-      setError(null);
-      showNotice(`已下载 ${entry.name} 到 ${target}`);
+      const picked = await open({
+        directory: true,
+        multiple: true,
+        title: "选择要上传的文件夹",
+      });
+      if (!picked) return;
+      const paths = Array.isArray(picked) ? picked : [picked];
+      await uploadPaths(paths, pathRef.current);
     } catch (err) {
-      setError(`下载 ${entry.name} 失败：${String(err)}`);
+      setError(String(err));
     }
+  };
+
+  const resolveDownloadDir = async (): Promise<string> => {
+    let dir = settings.downloadDir.trim();
+    if (!dir) dir = await downloadDir();
+    if (!dir) throw new Error("未找到下载目录，请在设置中指定下载目录");
+    return dir;
   };
 
   const copy = async (text: string, label: string) => {
@@ -446,7 +832,8 @@ export function SftpPanel({
       localPathRef.current = listing.path;
       setLocalListing(listing);
       setLocalError(null);
-      setLocalSelected(null);
+      setLocalSelected([]);
+      localAnchorRef.current = null;
     } catch (err) {
       setLocalError(String(err));
     } finally {
@@ -458,38 +845,141 @@ export function SftpPanel({
     if (settings.sftpDualPane) void loadLocal(localPathRef.current);
   }, [settings.sftpDualPane, loadLocal]);
 
+  const refreshLocalIfDualPane = async () => {
+    if (settings.sftpDualPane) await loadLocal(localPathRef.current);
+  };
+
+  const download = async (entry: SftpEntry) => {
+    try {
+      const remote = joinRemote(pathRef.current, entry.name);
+      if (settings.downloadMode === "dir") {
+        const dir = await resolveDownloadDir();
+        const target = joinLocal(dir, entry.name);
+        const listing = await api.localListDir(dir).catch(() => null);
+        const existing = (listing?.entries ?? []).map((item) => item.name);
+        const item: TransferPlanItem = {
+          local: target,
+          remote,
+          name: entry.name,
+          conflict: existing.includes(entry.name),
+        };
+        if (item.conflict && settings.sftpConflictPolicy === "ask") {
+          setConflict({
+            direction: "download",
+            items: [item],
+            existing,
+            dirCount: 0,
+            reload: refreshLocalIfDualPane,
+          });
+          return;
+        }
+        const policy: ConflictPolicy =
+          settings.sftpConflictPolicy === "ask" ? "overwrite" : settings.sftpConflictPolicy;
+        await runTransferPlan("download", [item], policy, existing, refreshLocalIfDualPane);
+        return;
+      }
+      const target = await save({ defaultPath: entry.name });
+      if (!target) return;
+      const task = await enqueueTransfer("download", target, remote, entry.name);
+      if (task.status === "error") {
+        setError(`下载 ${entry.name} 失败：${task.error ?? "未知错误"}`);
+      } else {
+        setError(null);
+        showNotice(`已下载 ${entry.name} 到 ${target}`);
+      }
+    } catch (err) {
+      setError(`下载 ${entry.name} 失败：${String(err)}`);
+    }
+  };
+
+  /** 整目录下载：递归展开远端目录、创建本地目录并按冲突策略下载（U23） */
+  const downloadRemoteDir = async (entry: SftpEntry) => {
+    try {
+      const dir = await resolveDownloadDir();
+      const remote = joinRemote(pathRef.current, entry.name);
+      const plan = await collectDownloadTree({
+        remotePaths: [remote],
+        targetDir: dir,
+        joinLocal,
+        joinRemote,
+        listRemote: (path) => api.sftpList(sessionId, path),
+        listLocal: (path) => api.localListDir(path),
+      }).catch((err) => {
+        setError(`扫描远端目录失败：${String(err)}`);
+        return null;
+      });
+      if (!plan) return;
+      const prepare = async () => {
+        for (const item of plan.dirs) {
+          await api.localMkdir(item.parent, item.name).catch(() => {});
+        }
+      };
+      if (plan.items.some((item) => item.conflict) && settings.sftpConflictPolicy === "ask") {
+        setConflict({
+          direction: "download",
+          items: plan.items,
+          existing: plan.existingNames,
+          dirCount: plan.dirs.length,
+          prepare,
+          reload: refreshLocalIfDualPane,
+        });
+        return;
+      }
+      const policy: ConflictPolicy =
+        settings.sftpConflictPolicy === "ask" ? "overwrite" : settings.sftpConflictPolicy;
+      await runTransferPlan(
+        "download",
+        plan.items,
+        policy,
+        plan.existingNames,
+        refreshLocalIfDualPane,
+        prepare,
+        plan.dirs.length,
+      );
+    } catch (err) {
+      setError(`下载目录 ${entry.name} 失败：${String(err)}`);
+    }
+  };
+
   const uploadLocalEntry = async (entry: LocalEntry) => {
     const base = localListing?.path;
-    if (!base || entry.isDir) return;
+    if (!base) return;
     setLocalBusy(true);
     try {
-      await api.sftpUpload(
-        sessionId,
-        joinLocal(base, entry.name),
-        joinRemote(pathRef.current, entry.name),
-      );
-      setError(null);
-      showNotice(`已上传 ${entry.name} 到 ${pathRef.current}`);
-      await load(pathRef.current, { keepSelection: true });
-    } catch (err) {
-      setError(`上传 ${entry.name} 失败：${String(err)}`);
+      await uploadPaths([joinLocal(base, entry.name)], pathRef.current);
     } finally {
       setLocalBusy(false);
     }
   };
 
   const uploadSelectedLocal = async () => {
-    if (!localListing || !localSelected) return;
-    const entry = localListing.entries.find((e) => e.name === localSelected);
-    if (entry) await uploadLocalEntry(entry);
+    if (!localListing || localSelected.length === 0) return;
+    const base = localListing.path;
+    const entries = localListing.entries.filter((entry) => localSelected.includes(entry.name));
+    if (entries.length === 0) return;
+    setLocalBusy(true);
+    try {
+      await uploadPaths(
+        entries.map((entry) => joinLocal(base, entry.name)),
+        pathRef.current,
+      );
+    } finally {
+      setLocalBusy(false);
+    }
   };
 
   // ---------- 右键菜单：点击外部 / Esc 关闭 ----------
   useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
+    if (!menu && !localMenu) return;
+    const close = () => {
+      setMenu(null);
+      setLocalMenu(null);
+    };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenu(null);
+      if (event.key === "Escape") {
+        setMenu(null);
+        setLocalMenu(null);
+      }
     };
     window.addEventListener("mousedown", close);
     window.addEventListener("keydown", onKey);
@@ -499,23 +989,28 @@ export function SftpPanel({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", close);
     };
-  }, [menu]);
+  }, [menu, localMenu]);
 
-  const visibleEntries = useMemo(
-    () =>
-      settings.sftpShowHidden ? entries : entries.filter((entry) => !entry.name.startsWith(".")),
-    [entries, settings.sftpShowHidden],
-  );
+  const visibleEntries = useMemo(() => {
+    const filtered = settings.sftpShowHidden
+      ? entries
+      : entries.filter((entry) => !entry.name.startsWith("."));
+    return sortSftpEntries(filtered, sortKey, sortDir);
+  }, [entries, settings.sftpShowHidden, sortKey, sortDir]);
 
   const visibleLocalEntries = useMemo(() => {
     const list = localListing?.entries ?? [];
-    return settings.sftpShowHidden ? list : list.filter((entry) => !entry.name.startsWith("."));
-  }, [localListing, settings.sftpShowHidden]);
+    const filtered = settings.sftpShowHidden
+      ? list
+      : list.filter((entry) => !entry.name.startsWith("."));
+    return sortSftpEntries(filtered, localSortKey, localSortDir);
+  }, [localListing, settings.sftpShowHidden, localSortKey, localSortDir]);
 
   // ---------- 弹窗操作 ----------
   const openOp = (next: SftpOp) => {
     openedAtRef.current = Date.now();
     setMenu(null);
+    setLocalMenu(null);
     setOp(next);
     setOpError(null);
     setOpBusy(false);
@@ -524,9 +1019,9 @@ export function SftpPanel({
     setDeleteCountFailed(false);
     if (next.kind === "rename") {
       setOpValue(next.entry.name);
-    } else if (next.kind === "mkdir") {
+    } else if (next.kind === "mkdir" || next.kind === "local-mkdir") {
       setOpValue("");
-    } else {
+    } else if (next.kind === "delete") {
       const dirs = next.entries.filter((entry) => entry.isDir);
       if (dirs.length === 0) return;
       const basePath = pathRef.current;
@@ -583,18 +1078,30 @@ export function SftpPanel({
     event?.preventDefault();
     if (!op || opBusy) return;
 
-    if (op.kind === "delete") {
+    if (op.kind === "delete" || op.kind === "local-delete") {
       setOpBusy(true);
-      let removed = 0;
       try {
-        for (const entry of op.entries) {
-          const remote = joinRemote(pathRef.current, entry.name);
-          removed += await api.sftpDeleteRecursive(sessionId, remote);
+        if (op.kind === "local-delete") {
+          const base = localListing?.path;
+          if (!base) throw new Error("本地目录尚未加载");
+          const removed = await api.localDelete(
+            op.entries.map((entry) => joinLocal(base, entry.name)),
+          );
+          setOp(null);
+          setLocalError(null);
+          showNotice(`已删除本地 ${removed} 项`);
+          await loadLocal(base);
+        } else {
+          let removed = 0;
+          for (const entry of op.entries) {
+            const remote = joinRemote(pathRef.current, entry.name);
+            removed += await api.sftpDeleteRecursive(sessionId, remote);
+          }
+          setOp(null);
+          setError(null);
+          showNotice(`已删除 ${removed} 项`);
+          await load(pathRef.current, { keepSelection: true });
         }
-        setOp(null);
-        setError(null);
-        showNotice(`已删除 ${removed} 项`);
-        await load(pathRef.current, { keepSelection: true });
       } catch (err) {
         setOpError(String(err));
       } finally {
@@ -615,6 +1122,15 @@ export function SftpPanel({
 
     setOpBusy(true);
     try {
+      if (op.kind === "local-mkdir") {
+        const base = localListing?.path;
+        if (!base) throw new Error("本地目录尚未加载");
+        await api.localMkdir(base, name);
+        setOp(null);
+        setLocalError(null);
+        await loadLocal(base);
+        return;
+      }
       if (op.kind === "mkdir") {
         await api.sftpMkdir(sessionId, joinRemote(pathRef.current, name));
       } else {
@@ -683,6 +1199,46 @@ export function SftpPanel({
     setMenu({ x: Math.max(4, x), y: Math.max(4, y), entry });
   };
 
+  // U24：本地侧多选与右键菜单（与远端侧对齐）
+  const handleLocalRowClick = (
+    event: ReactMouseEvent,
+    entry: LocalEntry,
+    index: number,
+  ) => {
+    if (event.shiftKey && localAnchorRef.current !== null) {
+      const start = Math.min(localAnchorRef.current, index);
+      const end = Math.max(localAnchorRef.current, index);
+      setLocalSelected(visibleLocalEntries.slice(start, end + 1).map((item) => item.name));
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      setLocalSelected((prev) =>
+        prev.includes(entry.name)
+          ? prev.filter((name) => name !== entry.name)
+          : [...prev, entry.name],
+      );
+      localAnchorRef.current = index;
+      return;
+    }
+    setLocalSelected([entry.name]);
+    localAnchorRef.current = index;
+  };
+
+  const openLocalMenu = (event: ReactMouseEvent, entry: LocalEntry | null) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (entry && !localSelected.includes(entry.name)) {
+      setLocalSelected([entry.name]);
+      const index = visibleLocalEntries.findIndex((item) => item.name === entry.name);
+      localAnchorRef.current = index >= 0 ? index : null;
+    }
+    const cx = Number.isFinite(event.clientX) ? event.clientX : 120;
+    const cy = Number.isFinite(event.clientY) ? event.clientY : 160;
+    const x = Math.min(cx, Math.max(4, window.innerWidth - 210));
+    const y = Math.min(cy, Math.max(4, window.innerHeight - 320));
+    setLocalMenu({ x: Math.max(4, x), y: Math.max(4, y), entry });
+  };
+
   const cdInTerminal = (target: string) => {
     setPaused(false);
     onCdRef.current?.(target);
@@ -693,21 +1249,42 @@ export function SftpPanel({
       ? Math.min(100, Math.round((progress.done / progress.total) * 100))
       : null;
 
+  const transferSummary = summarizeTransfers(transfers);
+  const finishedTransfers =
+    transferSummary.done + transferSummary.failed + transferSummary.cancelled;
+
+  // 状态栏显示传输中任务数（App 监听 ferrossh-transfer-count）
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("ferrossh-transfer-count", { detail: transferSummary.active }),
+    );
+  }, [transferSummary.active]);
+
+  useEffect(
+    () => () => {
+      window.dispatchEvent(new CustomEvent("ferrossh-transfer-count", { detail: 0 }));
+    },
+    [],
+  );
+
   const crumbs = crumbPaths(path);
   const isFav = favorites.includes(path);
-  const hasDirs = op?.kind === "delete" && op.entries.some((entry) => entry.isDir);
+  const deleteEntries: { name: string; isDir: boolean }[] =
+    op && (op.kind === "delete" || op.kind === "local-delete") ? op.entries : [];
+  const deleteLocal = op?.kind === "local-delete";
+  const hasDirs = deleteEntries.some((entry) => entry.isDir);
+  const conflictItems = conflict ? conflict.items.filter((item) => item.conflict) : [];
 
   const renderMenu = () => {
     if (!menu) return null;
     const entry = menu.entry;
     if (!entry) {
       return (
-        <div
+        <Menu
           className="sftp-menu"
-          role="menu"
+          label="目录操作"
           style={{ left: menu.x, top: menu.y }}
-          onMouseDown={(event) => event.stopPropagation()}
-          onContextMenu={(event) => event.preventDefault()}
+          onClose={() => setMenu(null)}
         >
           <button
             className="sftp-menu-item"
@@ -764,7 +1341,7 @@ export function SftpPanel({
           >
             {isFav ? "取消收藏当前目录" : "收藏当前目录"}
           </button>
-        </div>
+        </Menu>
       );
     }
 
@@ -774,12 +1351,11 @@ export function SftpPanel({
       : [entry];
     const remote = joinRemote(pathRef.current, entry.name);
     return (
-      <div
+      <Menu
         className="sftp-menu"
-        role="menu"
+        label={entry.name}
         style={{ left: menu.x, top: menu.y }}
-        onMouseDown={(event) => event.stopPropagation()}
-        onContextMenu={(event) => event.preventDefault()}
+        onClose={() => setMenu(null)}
       >
         {entry.isDir ? (
           <>
@@ -791,6 +1367,15 @@ export function SftpPanel({
               }}
             >
               打开
+            </button>
+            <button
+              className="sftp-menu-item"
+              onClick={() => {
+                setMenu(null);
+                void downloadRemoteDir(entry);
+              }}
+            >
+              下载目录
             </button>
             <button
               className="sftp-menu-item"
@@ -862,7 +1447,113 @@ export function SftpPanel({
             {favorites.includes(remote) ? "取消收藏此目录" : "收藏此目录"}
           </button>
         )}
-      </div>
+      </Menu>
+    );
+  };
+
+  const renderLocalMenu = () => {
+    if (!localMenu) return null;
+    const entry = localMenu.entry;
+    const base = localListing?.path ?? "";
+    const batch = !!entry && localSelected.length > 1 && localSelected.includes(entry.name);
+    const selectedEntries = (localListing?.entries ?? []).filter((item) =>
+      localSelected.includes(item.name),
+    );
+    return (
+      <Menu
+        className="sftp-menu"
+        label="本地文件操作"
+        style={{ left: localMenu.x, top: localMenu.y }}
+        onClose={() => setLocalMenu(null)}
+      >
+        {entry?.isDir && (
+          <button
+            className="sftp-menu-item"
+            onClick={() => {
+              setLocalMenu(null);
+              if (base) void loadLocal(joinLocal(base, entry.name));
+            }}
+          >
+            打开
+          </button>
+        )}
+        <button
+          className="sftp-menu-item"
+          disabled={batch ? selectedEntries.length === 0 : !entry}
+          onClick={() => {
+            setLocalMenu(null);
+            if (batch) void uploadSelectedLocal();
+            else if (entry) void uploadLocalEntry(entry);
+          }}
+        >
+          {batch ? `上传所选 (${selectedEntries.length})` : "上传到远端当前目录"}
+        </button>
+        {entry && (
+          <button
+            className="sftp-menu-item"
+            onClick={() => {
+              setLocalMenu(null);
+              void api
+                .localReveal(joinLocal(base, entry.name))
+                .catch((err) => setLocalError(String(err)));
+            }}
+          >
+            在文件管理器中显示
+          </button>
+        )}
+        {entry && (
+          <button
+            className="sftp-menu-item"
+            onClick={() => {
+              setLocalMenu(null);
+              void copy(joinLocal(base, entry.name), "本地路径");
+            }}
+          >
+            复制路径
+          </button>
+        )}
+        {entry && !entry.isDir && (
+          <button
+            className="sftp-menu-item"
+            onClick={() => {
+              setLocalMenu(null);
+              void copy(entry.name, "文件名");
+            }}
+          >
+            复制文件名
+          </button>
+        )}
+        <div className="sftp-menu-sep" />
+        <button
+          className="sftp-menu-item"
+          onClick={() => {
+            setLocalMenu(null);
+            openOp({ kind: "local-mkdir" });
+          }}
+        >
+          新建文件夹
+        </button>
+        <button
+          className="sftp-menu-item"
+          onClick={() => {
+            setLocalMenu(null);
+            void loadLocal(localPathRef.current);
+          }}
+        >
+          刷新
+        </button>
+        {entry && (
+          <button
+            className="sftp-menu-item danger"
+            onClick={() => {
+              setLocalMenu(null);
+              openOp({ kind: "local-delete", entries: batch ? selectedEntries : [entry] });
+            }}
+          >
+            {batch ? `删除所选 (${selectedEntries.length})` : "删除"}
+          </button>
+        )}
+      </Menu>
     );
   };
 
@@ -898,27 +1589,73 @@ export function SftpPanel({
           <button className="sftp-btn primary" onClick={() => void pickAndUpload()}>
             上传
           </button>
+          <button
+            className="sftp-btn"
+            title="选择本地文件夹，递归上传其中的全部文件并创建对应目录"
+            onClick={() => void pickAndUploadDir()}
+          >
+            上传文件夹
+          </button>
         </div>
       </div>
 
       <div className="sftp-path-row">
-        <div className="sftp-path sftp-crumbs" title={path}>
-          {crumbs.map((crumb, index) => (
-            <span key={crumb.path} className="crumb-wrap">
-              {index > 0 && <span className="crumb-sep">/</span>}
-              <button
-                type="button"
-                className="crumb"
-                title={crumb.path}
-                onClick={() => {
-                  if (crumb.path !== path) navigate(crumb.path);
-                }}
-              >
-                {crumb.name}
-              </button>
-            </span>
-          ))}
-        </div>
+        {editingPath ? (
+          <form
+            className="sftp-path-edit"
+            onSubmit={(event) => {
+              event.preventDefault();
+              submitPath();
+            }}
+          >
+            <input
+              ref={pathInputRef}
+              className="sftp-path-input mono"
+              value={pathInput}
+              onChange={(event) => setPathInput(event.target.value)}
+              onBlur={() => setEditingPath(false)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setEditingPath(false);
+                }
+              }}
+              placeholder="输入远端路径，支持 ~ 与粘贴"
+              aria-label="远端路径"
+              spellCheck={false}
+            />
+          </form>
+        ) : (
+          <div className="sftp-path sftp-crumbs" title={`${path}（Ctrl+L 编辑路径）`}>
+            {crumbs.map((crumb, index) => (
+              <span key={crumb.path} className="crumb-wrap">
+                {index > 0 && <span className="crumb-sep">/</span>}
+                <button
+                  type="button"
+                  className="crumb"
+                  title={crumb.path}
+                  onClick={() => {
+                    if (crumb.path !== path) navigate(crumb.path);
+                  }}
+                >
+                  {crumb.name}
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {!editingPath && (
+          <button
+            type="button"
+            className="sftp-icon-btn"
+            title="编辑路径 (Ctrl+L)"
+            aria-label="编辑路径"
+            onClick={startEditPath}
+          >
+            <IconEdit size={12} />
+          </button>
+        )}
         <button
           type="button"
           className={`sftp-fav-star ${isFav ? "active" : ""}`}
@@ -988,6 +1725,14 @@ export function SftpPanel({
 
       {error && <div className="sftp-error">{error}</div>}
       {notice && <div className="sftp-notice">{notice}</div>}
+      <SortBar
+        sortKey={sortKey}
+        sortDir={sortDir}
+        onChange={(key, dir) => {
+          setSortKey(key);
+          setSortDir(dir);
+        }}
+      />
 
       <div
         className="sftp-list remote-list"
@@ -1010,7 +1755,9 @@ export function SftpPanel({
             onDoubleClick={() => navigate(parentOf(path))}
             onContextMenu={(event) => openMenu(event, null)}
           >
-            <span className="sftp-kind">DIR</span>
+            <span className="sftp-kind" aria-hidden="true">
+              <IconFolder size={14} />
+            </span>
             <span className="sftp-name">..</span>
           </div>
         )}
@@ -1026,7 +1773,9 @@ export function SftpPanel({
             onDoubleClick={() => handleRowDoubleClick(entry)}
             onContextMenu={(event) => openMenu(event, entry)}
           >
-            <span className="sftp-kind">{entry.isDir ? "DIR" : "FILE"}</span>
+            <span className="sftp-kind" aria-hidden="true">
+              {entry.isDir ? <IconFolder size={14} /> : <IconFile size={14} />}
+            </span>
             <span className="sftp-name">{entry.name}</span>
             <span className="sftp-perm" title="权限">
               {formatMode(entry.mode, entry.isDir)}
@@ -1045,7 +1794,7 @@ export function SftpPanel({
                 }}
                 onDoubleClick={(event) => event.stopPropagation()}
               >
-                ↓
+                <IconDownload size={13} />
               </button>
             )}
             <button
@@ -1058,7 +1807,7 @@ export function SftpPanel({
               }}
               onDoubleClick={(event) => event.stopPropagation()}
             >
-              ✎
+              <IconEdit size={12} />
             </button>
             <button
               className="sftp-dl danger"
@@ -1070,7 +1819,7 @@ export function SftpPanel({
               }}
               onDoubleClick={(event) => event.stopPropagation()}
             >
-              ×
+              <IconClose size={12} />
             </button>
           </div>
         ))}
@@ -1097,7 +1846,7 @@ export function SftpPanel({
       )}
 
       <div className="sftp-drop-hint">
-        双击目录进入 · 双击文件下载 · 右键更多操作 · 可拖入本地文件上传
+        双击目录进入 · 双击文件下载 · 右键更多操作 · 可拖入本地文件 / 文件夹上传
       </div>
     </section>
   );
@@ -1116,9 +1865,11 @@ export function SftpPanel({
           </button>
           <button
             className="sftp-btn primary"
-            disabled={!localSelected || localBusy}
+            disabled={localSelected.length === 0 || localBusy}
             title={
-              localSelected ? "上传选中的本地文件到远端当前目录" : "先在本地列表选中一个文件"
+              localSelected.length > 0
+                ? `上传选中的 ${localSelected.length} 项到远端当前目录（目录会递归上传）`
+                : "先在本地列表选中文件或目录（Ctrl / Shift 可多选）"
             }
             onClick={() => void uploadSelectedLocal()}
           >
@@ -1130,26 +1881,49 @@ export function SftpPanel({
         {localListing?.path ?? "…"}
       </div>
       {localError && <div className="sftp-error">{localError}</div>}
-      <div className="sftp-list local-list">
+      <SortBar
+        sortKey={localSortKey}
+        sortDir={localSortDir}
+        onChange={(key, dir) => {
+          setLocalSortKey(key);
+          setLocalSortDir(dir);
+        }}
+      />
+      <div
+        className="sftp-list local-list"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            setLocalSelected([]);
+            localAnchorRef.current = null;
+          }
+        }}
+        onContextMenu={(event) => openLocalMenu(event, null)}
+      >
         {localListing?.parent && (
           <div
             className="sftp-row dir"
             title="双击返回上级目录"
-            onClick={() => setLocalSelected(null)}
+            onClick={() => {
+              setLocalSelected([]);
+              localAnchorRef.current = null;
+            }}
             onDoubleClick={() => void loadLocal(localListing.parent)}
+            onContextMenu={(event) => openLocalMenu(event, null)}
           >
-            <span className="sftp-kind">DIR</span>
+            <span className="sftp-kind" aria-hidden="true">
+              <IconFolder size={14} />
+            </span>
             <span className="sftp-name">..</span>
           </div>
         )}
-        {visibleLocalEntries.map((entry) => (
+        {visibleLocalEntries.map((entry, index) => (
           <div
             key={entry.name}
             className={`sftp-row ${entry.isDir ? "dir" : "file"} ${
-              localSelected === entry.name ? "selected" : ""
+              localSelected.includes(entry.name) ? "selected" : ""
             }`}
-            title={`${entry.name}（双击${entry.isDir ? "进入目录" : "上传到远端当前目录"}）`}
-            onClick={() => setLocalSelected(entry.name)}
+            title={`${entry.name}（单击选中 / Ctrl、Shift 多选，双击${entry.isDir ? "进入目录" : "上传到远端当前目录"}，右键更多操作）`}
+            onClick={(event) => handleLocalRowClick(event, entry, index)}
             onDoubleClick={() => {
               if (entry.isDir) {
                 const base = localListing?.path;
@@ -1158,8 +1932,11 @@ export function SftpPanel({
                 void uploadLocalEntry(entry);
               }
             }}
+            onContextMenu={(event) => openLocalMenu(event, entry)}
           >
-            <span className="sftp-kind">{entry.isDir ? "DIR" : "FILE"}</span>
+            <span className="sftp-kind" aria-hidden="true">
+              {entry.isDir ? <IconFolder size={14} /> : <IconFile size={14} />}
+            </span>
             <span className="sftp-name">{entry.name}</span>
             <span className="sftp-time">{formatTime(entry.modified)}</span>
             {!entry.isDir && <span className="sftp-size">{formatSize(entry.size)}</span>}
@@ -1176,6 +1953,18 @@ export function SftpPanel({
   return (
     <aside
       className={`sftp-panel ${dragging ? "dragging" : ""} ${settings.sftpDualPane ? "dual" : ""}`}
+      onKeyDown={(event) => {
+        if (
+          event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          event.key.toLowerCase() === "l"
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          startEditPath();
+        }
+      }}
     >
       <div className="sftp-body">
         {settings.sftpDualPane && renderLocal()}
@@ -1183,30 +1972,201 @@ export function SftpPanel({
       </div>
 
       {renderMenu()}
+      {renderLocalMenu()}
+
+      <div className={`sftp-transfers ${queueOpen ? "open" : ""}`}>
+        <div className="sftp-transfers-head">
+          <button
+            type="button"
+            className="sftp-transfers-toggle"
+            aria-expanded={queueOpen}
+            title={queueOpen ? "收起传输中心" : "展开传输中心"}
+            onClick={() => setQueueOpen((value) => !value)}
+          >
+            <IconChevronDown size={12} className={queueOpen ? "" : "collapsed"} />
+            <span>传输中心</span>
+          </button>
+          <span className="sftp-transfers-summary">
+            {transferSummary.active > 0
+              ? `${transferSummary.active} 个进行中${
+                  transferSummary.queued > 0 ? `（${transferSummary.queued} 个排队）` : ""
+                }`
+              : finishedTransfers > 0
+                ? `${transferSummary.done} 完成${
+                    transferSummary.failed > 0 ? ` · ${transferSummary.failed} 失败` : ""
+                  }${transferSummary.cancelled > 0 ? ` · ${transferSummary.cancelled} 已取消` : ""}`
+                : "暂无任务"}
+          </span>
+          {transferSummary.failed > 0 && (
+            <button type="button" className="sftp-transfers-action" onClick={retryFailed}>
+              重试失败
+            </button>
+          )}
+          {finishedTransfers > 0 && (
+            <button type="button" className="sftp-transfers-action" onClick={clearFinished}>
+              清除已完成
+            </button>
+          )}
+        </div>
+        {queueOpen && (
+          <div className="sftp-transfers-list">
+            {transfers.length === 0 && (
+              <div className="sftp-transfers-empty">暂无传输任务</div>
+            )}
+            {transfers.map((task) => {
+              const taskPercent =
+                task.total > 0
+                  ? Math.min(100, Math.round((task.done / task.total) * 100))
+                  : task.status === "done"
+                    ? 100
+                    : null;
+              return (
+                <div key={task.id} className={`sftp-transfer ${task.status}`}>
+                  <span
+                    className="sftp-transfer-dir"
+                    title={task.direction === "upload" ? "上传" : "下载"}
+                  >
+                    {task.direction === "upload" ? (
+                      <IconArrowUp size={12} />
+                    ) : (
+                      <IconArrowDown size={12} />
+                    )}
+                  </span>
+                  <span
+                    className="sftp-transfer-name"
+                    title={`${task.local} → ${task.remote}`}
+                  >
+                    {task.name}
+                  </span>
+                  <span className="sftp-transfer-meta">
+                    {task.status === "queued" && "等待中"}
+                    {task.status === "running" &&
+                      (taskPercent !== null ? `${taskPercent}%` : formatSize(task.done))}
+                    {task.status === "done" && "完成"}
+                    {task.status === "cancelled" && "已取消"}
+                    {task.status === "error" && (task.error ?? "失败")}
+                  </span>
+                  {task.status === "running" && (
+                    <span className="sftp-transfer-track">
+                      <span
+                        className="sftp-transfer-fill"
+                        style={{ width: `${taskPercent ?? 100}%` }}
+                      />
+                    </span>
+                  )}
+                  {task.status === "queued" && (
+                    <button
+                      type="button"
+                      className="sftp-transfer-btn"
+                      title="移出队列"
+                      aria-label={`移出队列 ${task.name}`}
+                      onClick={() => removeQueued(task.id)}
+                    >
+                      <IconClose size={12} />
+                    </button>
+                  )}
+                  {task.status === "running" && (
+                    <button
+                      type="button"
+                      className="sftp-transfer-btn"
+                      title="取消传输"
+                      aria-label={`取消传输 ${task.name}`}
+                      onClick={() => cancelTask(task.id)}
+                    >
+                      <IconClose size={12} />
+                    </button>
+                  )}
+                  {(task.status === "error" ||
+                    task.status === "done" ||
+                    task.status === "cancelled") && (
+                    <button
+                      type="button"
+                      className="sftp-transfer-btn"
+                      title="重新执行"
+                      aria-label={`重试 ${task.name}`}
+                      onClick={() => retryTask(task.id)}
+                    >
+                      <IconReset size={12} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {conflict && (
+        <div className="sftp-op-backdrop" onClick={() => setConflict(null)}>
+          <div
+            className="sftp-op sftp-conflict"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sftp-conflict-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sftp-op-title" id="sftp-conflict-title">
+              {conflict.direction === "upload" ? "上传" : "下载"}时发现 {conflictItems.length}{" "}
+              个同名文件
+            </div>
+            <div className="sftp-op-text">
+              {conflict.direction === "upload" ? "远程目录" : "本地目录"}
+              中已存在以下文件，请选择处理方式：
+            </div>
+            <ul className="sftp-conflict-list">
+              {conflictItems.slice(0, 6).map((item) => (
+                <li key={item.remote} className="mono" title={item.remote}>
+                  {item.name}
+                </li>
+              ))}
+              {conflictItems.length > 6 && (
+                <li className="sftp-conflict-more">… 还有 {conflictItems.length - 6} 个</li>
+              )}
+            </ul>
+            <div className="sftp-op-actions sftp-conflict-actions">
+              <button className="sftp-btn" onClick={() => setConflict(null)}>
+                取消
+              </button>
+              <button className="sftp-btn" onClick={() => chooseConflict("skip")}>
+                跳过同名
+              </button>
+              <button className="sftp-btn" onClick={() => chooseConflict("rename")}>
+                自动重命名
+              </button>
+              <button className="sftp-btn primary" onClick={() => chooseConflict("overwrite")}>
+                覆盖
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {op && (
         <div className="sftp-op-backdrop" onClick={closeOp}>
-          {op.kind === "delete" ? (
+          {op.kind === "delete" || op.kind === "local-delete" ? (
             <div className="sftp-op" onClick={(e) => e.stopPropagation()}>
               <div className="sftp-op-title">
-                {op.entries.length > 1
-                  ? `删除 ${op.entries.length} 项`
-                  : `删除${op.entries[0].isDir ? "目录" : "文件"}`}
+                {deleteLocal ? "删除本地" : "删除"}
+                {deleteEntries.length > 1
+                  ? ` ${deleteEntries.length} 项`
+                  : deleteEntries[0]?.isDir
+                    ? "目录"
+                    : "文件"}
               </div>
               <div className="sftp-op-text">
-                {op.entries.length === 1 ? (
+                {deleteEntries.length === 1 ? (
                   <>
-                    确定删除 <span className="mono">{op.entries[0].name}</span> 吗？
+                    确定删除 <span className="mono">{deleteEntries[0].name}</span> 吗？
                   </>
                 ) : (
                   <>
-                    确定删除选中的 {op.entries.length} 项（
+                    确定删除选中的 {deleteEntries.length} 项（
                     <span className="mono">
-                      {op.entries
+                      {deleteEntries
                         .slice(0, 3)
                         .map((entry) => entry.name)
                         .join("、")}
-                      {op.entries.length > 3 ? " 等" : ""}
+                      {deleteEntries.length > 3 ? " 等" : ""}
                     </span>
                     ）吗？
                   </>
@@ -1215,7 +2175,7 @@ export function SftpPanel({
                   ? " 目录将被递归删除，其中所有内容都会一并删除且无法恢复。"
                   : " 删除后无法恢复。"}
               </div>
-              {hasDirs && (
+              {hasDirs && !deleteLocal && (
                 <div className="sftp-op-count">
                   {deleteCounting
                     ? "正在统计目录中的条目数…"
@@ -1236,7 +2196,7 @@ export function SftpPanel({
                 <button
                   className="sftp-btn danger"
                   onClick={() => void submitOp()}
-                  disabled={opBusy || (hasDirs && deleteCounting)}
+                  disabled={opBusy || (!deleteLocal && hasDirs && deleteCounting)}
                 >
                   {opBusy ? "删除中…" : "删除"}
                 </button>
@@ -1245,7 +2205,11 @@ export function SftpPanel({
           ) : (
             <form className="sftp-op" onClick={(e) => e.stopPropagation()} onSubmit={submitOp}>
               <div className="sftp-op-title">
-                {op.kind === "mkdir" ? "新建目录" : `重命名 ${op.entry.name}`}
+                {op.kind === "mkdir"
+                  ? "新建目录"
+                  : op.kind === "local-mkdir"
+                    ? "新建本地文件夹"
+                    : `重命名 ${op.entry.name}`}
               </div>
               <input
                 className="sftp-op-input"

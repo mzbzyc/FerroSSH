@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { COLOR_TAGS } from "../colors";
+import { Modal } from "./Modal";
 
 export interface ConnectFormValues {
   label: string;
@@ -90,8 +91,7 @@ export function ConnectDialog({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onCancel}>
-      <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+    <Modal onClose={onCancel} busy={disabled} onSubmit={submit}>
         <h2>{values.profileId ? "编辑或连接会话" : "新建 SSH 连接"}</h2>
         {notice && <div className="form-notice">{notice}</div>}
 
@@ -270,7 +270,6 @@ export function ConnectDialog({
             {busy ? "连接中…" : "连接"}
           </button>
         </div>
-      </form>
-    </div>
+    </Modal>
   );
 }

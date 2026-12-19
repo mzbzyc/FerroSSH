@@ -1,3 +1,5 @@
+import { Modal } from "./Modal";
+
 interface Props {
   host: string;
   port: number;
@@ -13,8 +15,7 @@ interface Props {
  */
 export function HostKeyDialog({ host, port, fingerprint, busy, onCancel, onTrust }: Props) {
   return (
-    <div className="modal-backdrop" onClick={onCancel}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+    <Modal onClose={onCancel} busy={busy}>
         <h2>确认主机密钥</h2>
 
         <p className="modal-text">
@@ -36,7 +37,6 @@ export function HostKeyDialog({ host, port, fingerprint, busy, onCancel, onTrust
             {busy ? "连接中…" : "信任并继续"}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

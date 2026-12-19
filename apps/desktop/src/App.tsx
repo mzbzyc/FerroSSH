@@ -19,7 +19,6 @@ import type {
   TaskDef,
   ThemeFile,
   WorkspaceSummary,
-  UiState,
 } from "./config";
 import {
   DEFAULT_SETTINGS,
@@ -62,6 +61,7 @@ import { ExportDialog } from "./components/ExportDialog";
 import { ForwardDialog } from "./components/ForwardDialog";
 import { HostKeyDialog } from "./components/HostKeyDialog";
 import { KeybindingsDialog } from "./components/KeybindingsDialog";
+import { Menu } from "./components/Menu";
 import { PromptDialog } from "./components/PromptDialog";
 import { QuickOpen } from "./components/QuickOpen";
 import { SessionSidebar } from "./components/SessionSidebar";
@@ -69,30 +69,28 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { SftpPanel } from "./components/SftpPanel";
 import { TerminalPane } from "./components/TerminalPane";
 import { WorkspaceDialog } from "./components/WorkspaceDialog";
-
-interface Tab {
-  sessionId: string;
-  title: string;
-  fingerprint: string;
-  status: "connected" | "closed";
-  reason?: string;
-  /** 重启后恢复的占位标签：尚未连接 */
-  pending?: boolean;
-  /** 固定标签：固定后排在前面，「关闭其他标签」不会关闭它 */
-  pinned?: boolean;
-  /** 建立该会话时的连接参数（不含密码 / 私钥口令），用于重启恢复 */
-  restore: ConnectFormValues;
-  /** 远端当前目录（终端 cd / OSC 7 上报，供 SFTP 面板跟随） */
-  cwd?: string;
-  /** 远端家目录（首次 SFTP 解析得到，用于终端展开 cd ~） */
-  home?: string;
-}
-
-interface SavedTab {
-  id: string;
-  title: string;
-  restore: ConnectFormValues;
-}
+import { IconChevronDown, IconClose, IconSplit } from "./components/Icon";
+import {
+  buildUiState,
+  canonicalJson,
+  clampFontSize,
+  clampSidebarWidth,
+  clampSplitRatio,
+  DEFAULT_SPLIT_RATIO,
+  MAX_SPLIT_RATIO,
+  MIN_SPLIT_RATIO,
+  formatClock,
+  isString,
+  normalizeSnippets,
+  normalizeTasks,
+  parseRawTarget,
+  parseRestoredTabs,
+  profileNotice,
+  profileToForm,
+  sanitizeForm,
+  sortProfiles,
+  type Tab,
+} from "./appModel";
 
 interface PendingHostKey {
   values: ConnectFormValues;
@@ -122,234 +120,6 @@ interface PromptState {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-
-function isString(value: unknown): value is string {
-  return typeof value === "string";
-}
-
-/** 去掉表单里的敏感字段与一次性字段，得到可持久化的会话恢复信息 */
-function sanitizeForm(values: ConnectFormValues): ConnectFormValues {
-  return {
-    ...values,
-    password: "",
-    passphrase: "",
-    savePassword: false,
-    saveProfile: false,
-    replaceTabId: "",
-  };
-}
-
-/** 会话排序：手动拖拽顺序优先，其余按最近连接时间倒序、名称（中文拼音）排序 */
-function sortProfiles(list: SessionProfile[], order: string[] = []): SessionProfile[] {
-  const rank = new Map(order.map((id, index) => [id, index]));
-  return [...list].sort((a, b) => {
-    const ra = rank.get(a.id);
-    const rb = rank.get(b.id);
-    if (ra !== undefined && rb !== undefined) return ra - rb;
-    if (ra !== undefined) return -1;
-    if (rb !== undefined) return 1;
-    const used = (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0);
-    if (used !== 0) return used;
-    return a.name.localeCompare(b.name, "zh-CN");
-  });
-}
-
-/** 从 state.json 的 tabs 字段恢复上次未关闭的标签（只恢复连接参数，不会自动连接） */
-function parseRestoredTabs(raw: unknown): Tab[] {
-  if (!Array.isArray(raw)) return [];
-  const tabs: Tab[] = [];
-  for (const item of raw as SavedTab[]) {
-    if (!item || typeof item !== "object" || !item.restore) continue;
-    const restore: ConnectFormValues = {
-      ...EMPTY_CONNECT_FORM,
-      ...item.restore,
-      password: "",
-      passphrase: "",
-      savePassword: false,
-      saveProfile: false,
-      replaceTabId: "",
-    };
-    if (!restore.host.trim() || !restore.user.trim()) continue;
-    const baseId = String(item.id || Math.random().toString(36).slice(2, 8)).replace(/^pending-/, "");
-    tabs.push({
-      sessionId: `pending-${baseId}`,
-      title: item.title || `${restore.user}@${restore.host}`,
-      fingerprint: "",
-      status: "closed",
-      pending: true,
-      restore,
-    });
-    if (tabs.length >= 20) break;
-  }
-  return tabs;
-}
-
-function toSavedTabs(tabs: Tab[]): SavedTab[] {
-  return tabs
-    .filter((tab) => tab.restore.host.trim() && tab.restore.user.trim())
-    .map((tab) => ({
-      id: tab.sessionId,
-      title: tab.title,
-      restore: sanitizeForm(tab.restore),
-    }));
-}
-
-/** 组装写入 state.json 的界面状态 */
-function buildUiState(
-  tabs: Tab[],
-  profileOrder: string[],
-  collapsedGroups: string[],
-  sftpFavorites: string[],
-  sftpFollow: boolean,
-  recentCommands: string[],
-): UiState {
-  return {
-    version: 1,
-    tabs: toSavedTabs(tabs),
-    profileOrder,
-    collapsedGroups,
-    sftpFavorites,
-    sftpFollow,
-    recentCommands,
-  };
-}
-
-/** 把保存的会话转换为连接弹窗的初始值 */
-function profileToForm(profile: SessionProfile): ConnectFormValues {
-  return {
-    label: profile.name,
-    group: profile.group ?? "",
-    colorTag: profile.colorTag ?? "",
-    host: profile.host,
-    port: String(profile.port),
-    user: profile.user,
-    password: "",
-    identityPath: profile.auth.kind === "privateKey" ? profile.auth.path : "",
-    passphrase: "",
-    useAgent: profile.auth.kind === "agent",
-    agentSock: "",
-    jump: profile.jump ?? "",
-    savePassword: false,
-    profileId: profile.id,
-    saveProfile: false,
-    replaceTabId: "",
-  };
-}
-
-/** 从「我的会话」打开连接弹窗时的提示文案 */
-function profileNotice(profile: SessionProfile): string | null {
-  const kind = profile.auth.kind;
-  if (profile.passwordRequired) {
-    return kind === "privateKey"
-      ? "该会话使用私钥认证，口令未迁移（不会写入配置）；如私钥已加密请在「私钥口令」中填写。"
-      : "该会话的密码未从其他客户端迁移；请输入密码后连接（可勾选保存到系统钥匙串，下次无需再输入）。";
-  }
-  if (kind === "keychain") {
-    return "该会话使用系统钥匙串中保存的密码；如未保存或已失效，请重新输入密码。";
-  }
-  if (kind === "privateKey") {
-    return "该会话使用私钥认证；如私钥已加密请在「私钥口令」中填写。";
-  }
-  return null;
-}
-
-function normalizeSnippets(raw: unknown): Snippet[] {
-  if (!Array.isArray(raw)) return [];
-  const out: Snippet[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const rec = item as Record<string, unknown>;
-    const command = typeof rec.command === "string" ? rec.command : "";
-    if (!command.trim()) continue;
-    out.push({
-      id:
-        typeof rec.id === "string" && rec.id
-          ? rec.id
-          : `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      name: typeof rec.name === "string" && rec.name.trim() ? rec.name : command,
-      command,
-      enter: rec.enter !== false,
-    });
-  }
-  return out;
-}
-
-function normalizeTasks(raw: unknown): TaskDef[] {
-  if (!Array.isArray(raw)) return [];
-  const out: TaskDef[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const rec = item as Record<string, unknown>;
-    const commands = Array.isArray(rec.commands)
-      ? rec.commands.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
-      : [];
-    if (commands.length === 0) continue;
-    const task: TaskDef = { commands };
-    if (typeof rec.id === "string") task.id = rec.id;
-    if (typeof rec.name === "string") task.name = rec.name;
-    if (Array.isArray(rec.profiles)) {
-      task.profiles = rec.profiles.filter((p): p is string => typeof p === "string");
-    }
-    if (typeof rec.delayMs === "number" && Number.isFinite(rec.delayMs)) {
-      task.delayMs = rec.delayMs;
-    }
-    out.push(task);
-  }
-  return out;
-}
-
-/** 解析快速打开里直接输入的 user@host[:port] */
-function parseRawTarget(raw: string): { host: string; user: string; port: string } {
-  let rest = raw.trim();
-  let user = "";
-  const at = rest.lastIndexOf("@");
-  if (at > 0) {
-    user = rest.slice(0, at);
-    rest = rest.slice(at + 1);
-  }
-  let host = rest;
-  let port = "22";
-  const colon = rest.lastIndexOf(":");
-  if (colon > 0 && rest.indexOf(":") === colon) {
-    const parsed = Number(rest.slice(colon + 1));
-    if (Number.isInteger(parsed) && parsed > 0 && parsed < 65536) {
-      port = String(parsed);
-      host = rest.slice(0, colon);
-    }
-  }
-  return { host, user, port };
-}
-
-function formatClock(ts: number): string {
-  const date = new Date(ts);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
-function clampSidebarWidth(width: number): number {
-  if (!Number.isFinite(width)) return DEFAULT_SETTINGS.sidebarWidth;
-  return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(width)));
-}
-
-function clampFontSize(size: number): number {
-  return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(size)));
-}
-
-/** 递归按键名排序的规范 JSON：用于比较配置内容是否变化（忽略对象键顺序） */
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === "object") {
-    const source = value as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(source).sort()) out[key] = canonicalize(source[key]);
-    return out;
-  }
-  return value;
-}
-
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(canonicalize(value));
-}
 
 export default function App() {
   const [hosts, setHosts] = useState<HostSummary[]>([]);
@@ -401,6 +171,10 @@ export default function App() {
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const sidebarDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
+  /** 状态栏主机密钥指纹详情弹层 */
+  const [fingerprintOpen, setFingerprintOpen] = useState(false);
+  /** SFTP 传输中心进行中任务数（由 SftpPanel 通过 ferrossh-transfer-count 事件同步） */
+  const [transferCount, setTransferCount] = useState(0);
   const [pendingWorkspaceName, setPendingWorkspaceName] = useState<string | null>(null);
 
   // 标签页交互
@@ -415,6 +189,11 @@ export default function App() {
 
   // M4：分屏 / 广播输入 / 快捷片段 / 端口转发
   const [splitId, setSplitId] = useState<string | null>(null);
+  /** 分屏比例（左侧面板占比），可拖动分隔条调整 */
+  const [splitRatio, setSplitRatio] = useState(DEFAULT_SPLIT_RATIO);
+  const [resizingSplit, setResizingSplit] = useState(false);
+  const splitDragRef = useRef<{ startX: number; startRatio: number; width: number } | null>(null);
+  const terminalsRef = useRef<HTMLDivElement | null>(null);
   const [menu, setMenu] = useState<MenuKind>(null);
   const [broadcast, setBroadcast] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
@@ -513,6 +292,37 @@ export default function App() {
     event.preventDefault();
     sidebarDragRef.current = { startX: event.clientX, startWidth: settings.sidebarWidth };
     setResizingSidebar(true);
+  };
+
+  // 拖动分屏中间的分隔条调整左右比例（限制在 20%–80%，双击复位 50/50）
+  useEffect(() => {
+    if (!resizingSplit) return;
+    const onMove = (event: PointerEvent) => {
+      const drag = splitDragRef.current;
+      if (!drag || drag.width <= 0) return;
+      setSplitRatio(clampSplitRatio(drag.startRatio + (event.clientX - drag.startX) / drag.width));
+    };
+    const onUp = () => {
+      splitDragRef.current = null;
+      setResizingSplit(false);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [resizingSplit]);
+
+  const startSplitResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const width = terminalsRef.current?.getBoundingClientRect().width ?? 0;
+    if (width <= 0) return;
+    splitDragRef.current = { startX: event.clientX, startRatio: splitRatio, width };
+    setResizingSplit(true);
   };
 
   const notify = useCallback((text: string, kind: Notification["kind"] = "info") => {
@@ -1980,6 +1790,45 @@ export default function App() {
     return () => window.removeEventListener("mousedown", close);
   }, [notifOpen]);
 
+  useEffect(() => {
+    if (!fingerprintOpen) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && typeof target.closest === "function" && target.closest(".status-host-wrap")) return;
+      setFingerprintOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFingerprintOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [fingerprintOpen]);
+
+  useEffect(() => {
+    const onCount = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail;
+      setTransferCount(
+        typeof detail === "number" && Number.isFinite(detail) && detail > 0 ? detail : 0,
+      );
+    };
+    window.addEventListener("ferrossh-transfer-count", onCount);
+    return () => window.removeEventListener("ferrossh-transfer-count", onCount);
+  }, []);
+
+  const splitActive = !!splitId && !!activeId && splitId !== activeId;
+  const firstVisibleId = splitActive
+    ? (tabs.find((tab) => tab.sessionId === activeId || tab.sessionId === splitId)?.sessionId ??
+      null)
+    : null;
+  const splitGrowFor = (sessionId: string): number | undefined => {
+    if (!splitActive) return undefined;
+    return sessionId === firstVisibleId ? splitRatio : 1 - splitRatio;
+  };
+
   return (
     <div
       className={`app ${resizingSidebar ? "sidebar-resizing" : ""}`}
@@ -2131,7 +1980,7 @@ export default function App() {
               )}
               {splitId === tab.sessionId && (
                 <span className="tab-split" title="在分屏中显示">
-                  ⧉
+                  <IconSplit size={12} />
                 </span>
               )}
               <button
@@ -2142,7 +1991,7 @@ export default function App() {
                   closeTab(tab.sessionId);
                 }}
               >
-                ×
+                <IconClose size={13} />
               </button>
             </div>
           ))}
@@ -2158,64 +2007,78 @@ export default function App() {
                 setTabListMenu({ x: rect.left, y: rect.bottom + 4 });
               }}
             >
-              ▾
+              <IconChevronDown size={12} />
             </button>
           )}
           <div className="tabbar-spacer" />
-          <button
-            className={`tabbar-toggle ${splitId ? "active" : ""}`}
-            disabled={!activeTab || activeTab.pending}
-            title="分屏：并排显示两个会话"
-            onClick={() => setMenu(menu === "split" ? null : "split")}
-          >
-            分屏
-          </button>
-          <button
-            className={`tabbar-toggle ${broadcast ? "active" : ""}`}
-            disabled={!activeTab || activeTab.pending}
-            title="广播输入：把键盘输入同时发送到所有已连接会话"
-            onClick={() => setBroadcast((value) => !value)}
-          >
-            {broadcast ? `广播(${broadcastTargets.length + 1})` : "广播"}
-          </button>
-          <button
-            className={`tabbar-toggle ${menu === "snippets" ? "active" : ""}`}
-            disabled={!activeTab || activeTab.pending}
-            title="快捷片段：一键向当前会话发送常用命令"
-            onClick={() => setMenu(menu === "snippets" ? null : "snippets")}
-          >
-            片段
-          </button>
-          <button
-            className={`tabbar-toggle ${forwardOpen ? "active" : ""}`}
-            disabled={!activeTab || activeTab.pending}
-            title="端口转发（-L 本地 / -R 远程 / -D 动态 SOCKS5）"
-            onClick={() => {
-              setMenu(null);
-              setForwardOpen(true);
-            }}
-          >
-            转发
-          </button>
-          <button
-            className={`tabbar-toggle ${sftpOpen ? "active" : ""}`}
-            disabled={!activeTab || activeTab.pending}
-            title="显示 / 隐藏 SFTP 文件面板"
-            onClick={() => setSftpOpen((v) => !v)}
-          >
-            SFTP
-          </button>
-          <button
-            className="tabbar-toggle"
-            title="命令面板（Ctrl+Shift+P / F1）"
-            onClick={() => setPaletteOpen(true)}
-          >
-            命令
-          </button>
+          <div className="tabbar-group" role="group" aria-label="视图">
+            <button
+              className={`tabbar-toggle ${splitId ? "active" : ""}`}
+              disabled={!activeTab || activeTab.pending}
+              aria-pressed={!!splitId}
+              aria-haspopup="menu"
+              aria-expanded={menu === "split"}
+              title="分屏：并排显示两个会话"
+              onClick={() => setMenu(menu === "split" ? null : "split")}
+            >
+              分屏
+            </button>
+            <button
+              className={`tabbar-toggle ${sftpOpen ? "active" : ""}`}
+              disabled={!activeTab || activeTab.pending}
+              aria-pressed={sftpOpen}
+              title="显示 / 隐藏 SFTP 文件面板"
+              onClick={() => setSftpOpen((v) => !v)}
+            >
+              SFTP
+            </button>
+          </div>
+          <div className="tabbar-group" role="group" aria-label="会话工具">
+            <button
+              className={`tabbar-toggle ${broadcast ? "active" : ""}`}
+              disabled={!activeTab || activeTab.pending}
+              aria-pressed={broadcast}
+              title="广播输入：把键盘输入同时发送到所有已连接会话"
+              onClick={() => setBroadcast((value) => !value)}
+            >
+              {broadcast ? `广播(${broadcastTargets.length + 1})` : "广播"}
+            </button>
+            <button
+              className={`tabbar-toggle ${menu === "snippets" ? "active" : ""}`}
+              disabled={!activeTab || activeTab.pending}
+              aria-haspopup="menu"
+              aria-expanded={menu === "snippets"}
+              title="快捷片段：一键向当前会话发送常用命令"
+              onClick={() => setMenu(menu === "snippets" ? null : "snippets")}
+            >
+              片段
+            </button>
+            <button
+              className={`tabbar-toggle ${forwardOpen ? "active" : ""}`}
+              disabled={!activeTab || activeTab.pending}
+              aria-haspopup="dialog"
+              title="端口转发（-L 本地 / -R 远程 / -D 动态 SOCKS5）"
+              onClick={() => {
+                setMenu(null);
+                setForwardOpen(true);
+              }}
+            >
+              转发
+            </button>
+          </div>
+          <div className="tabbar-group" role="group" aria-label="全局">
+            <button
+              className="tabbar-toggle"
+              title="命令面板（Ctrl+Shift+P / F1）"
+              onClick={() => setPaletteOpen(true)}
+            >
+              命令
+            </button>
+          </div>
         </div>
 
         {menu === "split" && activeTab && (
-          <div className="toolbar-menu">
+          <Menu className="toolbar-menu" label="分屏显示" onClose={() => setMenu(null)}>
             <div className="menu-title">分屏显示</div>
             {splitId && (
               <button
@@ -2252,11 +2115,16 @@ export default function App() {
             {tabs.length < 2 && (
               <div className="menu-empty">再打开一个会话后即可并排分屏。</div>
             )}
-          </div>
+          </Menu>
         )}
 
         {menu === "snippets" && (
-          <div className="toolbar-menu snippets-menu">
+          <Menu
+            className="toolbar-menu snippets-menu"
+            label="快捷片段"
+            closeOnTab={false}
+            onClose={() => setMenu(null)}
+          >
             <div className="menu-title">
               快捷片段
               <span className="muted"> 点击发送到当前会话（snippets.json）</span>
@@ -2283,7 +2151,7 @@ export default function App() {
                     title="删除片段"
                     onClick={() => removeSnippet(snippet.id)}
                   >
-                    ×
+                    <IconClose size={12} />
                   </button>
                 </div>
               ))}
@@ -2311,11 +2179,14 @@ export default function App() {
                 添加
               </button>
             </form>
-          </div>
+          </Menu>
         )}
 
         <div className="workspace-body" onMouseDown={() => menu && setMenu(null)}>
-          <div className={`terminals ${splitId ? "split" : ""}`}>
+          <div
+            ref={terminalsRef}
+            className={`terminals ${splitId ? "split" : ""} ${resizingSplit ? "split-resizing" : ""}`}
+          >
             {tabs.map((tab) => {
               const visible = tab.sessionId === activeId || tab.sessionId === splitId;
               const focused = tab.sessionId === activeId;
@@ -2335,6 +2206,11 @@ export default function App() {
                     className={`terminal-pane restored-pane ${
                       visible ? "active" : "hidden"
                     } ${focused ? "focused" : ""}`}
+                    style={
+                      visible && splitActive
+                        ? { flexGrow: splitGrowFor(tab.sessionId) }
+                        : undefined
+                    }
                     onMouseDown={() => activatePane(tab.sessionId)}
                   >
                     {paneTitle && <div className="pane-header">{paneTitle}</div>}
@@ -2369,11 +2245,14 @@ export default function App() {
                   visible={visible}
                   focused={focused}
                   title={paneTitle}
+                  splitGrow={visible ? splitGrowFor(tab.sessionId) : undefined}
                   broadcastTargets={focused ? broadcastTargets : []}
                   homeDir={tab.home}
                   cwd={tab.cwd}
                   terminalTheme={terminalTheme}
                   fontSize={settings.terminalFontSize}
+                  fontFamily={settings.terminalFontFamily}
+                  lineHeight={settings.terminalLineHeight}
                   onFontZoom={zoomFont}
                   onFontReset={() =>
                     updateSettings({ terminalFontSize: DEFAULT_SETTINGS.terminalFontSize })
@@ -2382,19 +2261,65 @@ export default function App() {
                   onCwd={(next) => setTabCwd(tab.sessionId, next)}
                   onActivate={activatePane}
                   onClosed={handleClosed}
+                  onReconnect={() =>
+                    openDialog(tab.restore, restoreNotice(tab.restore), tab.sessionId)
+                  }
                 />
               );
             })}
+            {splitActive && (
+              <div
+                className={`split-divider ${resizingSplit ? "dragging" : ""}`}
+                style={{ left: `${splitRatio * 100}%` }}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="调整分屏比例"
+                aria-valuemin={Math.round(MIN_SPLIT_RATIO * 100)}
+                aria-valuemax={Math.round(MAX_SPLIT_RATIO * 100)}
+                aria-valuenow={Math.round(splitRatio * 100)}
+                tabIndex={0}
+                title="拖动调整分屏比例，双击复位 50/50"
+                onPointerDown={startSplitResize}
+                onDoubleClick={() => setSplitRatio(DEFAULT_SPLIT_RATIO)}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    setSplitRatio((ratio) => clampSplitRatio(ratio - 0.05));
+                  } else if (event.key === "ArrowRight") {
+                    event.preventDefault();
+                    setSplitRatio((ratio) => clampSplitRatio(ratio + 0.05));
+                  } else if (event.key === "Home") {
+                    event.preventDefault();
+                    setSplitRatio(DEFAULT_SPLIT_RATIO);
+                  }
+                }}
+              />
+            )}
             {tabs.length === 0 && (
               <div className="empty-state">
                 <h1>FerroSSH</h1>
                 <p>从左侧选择一台主机，或点击「新建连接」开始。</p>
+                <div className="empty-actions">
+                  <button className="btn-primary" onClick={() => openDialog()}>
+                    新建连接
+                  </button>
+                  <button
+                    className="btn-ghost"
+                    disabled={importing}
+                    onClick={() => void importMobaxterm()}
+                  >
+                    {importing ? "导入中…" : "导入 MobaXterm"}
+                  </button>
+                  <button className="btn-ghost" onClick={() => setKeybindingsOpen(true)}>
+                    查看快捷键
+                  </button>
+                </div>
                 <p className="empty-hint">
-                  提示：按 <kbd>Ctrl+Shift+P</kbd> 打开命令面板，<kbd>Ctrl+K</kbd> 快速打开会话。
+                  {hosts.length > 0
+                    ? `左侧「SSH 配置」已读取 ${hosts.length} 台主机，点击即可连接；`
+                    : "也可以编辑 ~/.ssh/config，左侧会自动列出主机；"}
+                  按 <kbd>Ctrl+Shift+P</kbd> 打开命令面板，<kbd>Ctrl+K</kbd> 快速打开会话。
                 </p>
-                <button className="btn-primary" onClick={() => openDialog()}>
-                  新建连接
-                </button>
               </div>
             )}
           </div>
@@ -2428,8 +2353,51 @@ export default function App() {
                       ? "已连接"
                       : "已断开"}
                 </span>
-                <span className="mono status-host" title={`主机密钥：${activeTab.fingerprint || "—"}`}>
-                  {activeTab.restore.user}@{activeTab.restore.host}:{activeTab.restore.port || 22}
+                <span className="status-host-wrap">
+                  <button
+                    type="button"
+                    className="mono status-host"
+                    title="点击查看 / 复制主机密钥指纹"
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={() => setFingerprintOpen((v) => !v)}
+                  >
+                    {activeTab.restore.user}@{activeTab.restore.host}:{activeTab.restore.port || 22}
+                  </button>
+                  {fingerprintOpen && activeTab.fingerprint && (
+                    <div
+                      className="fp-popover"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="fp-title">主机密钥指纹（SHA256）</div>
+                      <code className="fp-value">{activeTab.fingerprint}</code>
+                      <div className="fp-actions">
+                        <button
+                          type="button"
+                          className="btn-ghost small"
+                          onClick={() => {
+                            void navigator.clipboard
+                              .writeText(activeTab.fingerprint)
+                              .then(() => notify("已复制主机密钥指纹", "ok"))
+                              .catch(() => notify("复制失败", "error"));
+                            setFingerprintOpen(false);
+                          }}
+                        >
+                          复制指纹
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost small"
+                          onClick={() => setFingerprintOpen(false)}
+                        >
+                          关闭
+                        </button>
+                      </div>
+                      <div className="fp-hint">
+                        已信任的主机记录在 ~/.ferrossh/known_hosts；此后指纹变化会被直接拒绝。
+                      </div>
+                    </div>
+                  )}
                 </span>
                 {activeTab.pending ? (
                   <span className="muted">上次会话已恢复，点击「重新连接」继续</span>
@@ -2444,6 +2412,11 @@ export default function App() {
                   </span>
                 )}
                 {splitId && <span className="badge split">分屏中</span>}
+                {transferCount > 0 && (
+                  <span className="badge transfer" title="SFTP 传输中心中有进行中的任务">
+                    传输中 {transferCount}
+                  </span>
+                )}
                 {activeTab.reason && <span className="muted">{activeTab.reason}</span>}
               </>
             ) : (
@@ -2655,10 +2628,11 @@ export default function App() {
       )}
 
       {tabMenu && (
-        <div
+        <Menu
           className="tab-menu"
+          label="标签页操作"
           style={{ left: tabMenu.x, top: tabMenu.y }}
-          onMouseDown={(event) => event.stopPropagation()}
+          onClose={() => setTabMenu(null)}
         >
           <button
             type="button"
@@ -2704,14 +2678,15 @@ export default function App() {
           >
             关闭其他标签
           </button>
-        </div>
+        </Menu>
       )}
 
       {tabListMenu && (
-        <div
+        <Menu
           className="tab-menu tab-list-menu"
+          label="全部标签页"
           style={{ left: tabListMenu.x, top: tabListMenu.y }}
-          onMouseDown={(event) => event.stopPropagation()}
+          onClose={() => setTabListMenu(null)}
         >
           {tabs.map((tab) => (
             <button
@@ -2730,7 +2705,7 @@ export default function App() {
               {tab.pinned && <span className="tab-list-pin">固定</span>}
             </button>
           ))}
-        </div>
+        </Menu>
       )}
 
       {toast && (

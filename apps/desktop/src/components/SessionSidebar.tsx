@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { colorTagColor } from "../colors";
 import type { HostSummary, SessionProfile } from "../types";
+import {
+  IconChevronDown,
+  IconChevronRight,
+  IconClose,
+  IconEdit,
+  IconSettings,
+} from "./Icon";
 
 interface Props {
   hosts: HostSummary[];
@@ -257,7 +264,7 @@ export function SessionSidebar({
           }}
           onDoubleClick={(event) => event.stopPropagation()}
         >
-          ✎
+          <IconEdit size={12} />
         </button>
         <button
           className="profile-del"
@@ -269,7 +276,7 @@ export function SessionSidebar({
           }}
           onDoubleClick={(event) => event.stopPropagation()}
         >
-          ×
+          <IconClose size={12} />
         </button>
       </div>
     );
@@ -288,7 +295,9 @@ export function SessionSidebar({
           title={isCollapsed ? "展开分组" : "折叠分组"}
           onClick={() => toggleGroup(node.path)}
         >
-          <span className="group-caret">{isCollapsed ? "▸" : "▾"}</span>
+          <span className="group-caret">
+            {isCollapsed ? <IconChevronRight size={11} /> : <IconChevronDown size={11} />}
+          </span>
           <span className="group-name">{node.name}</span>
           <span className="group-count">{count}</span>
         </button>
@@ -400,7 +409,7 @@ export function SessionSidebar({
           onClick={onOpenSettings}
           title="主题、终端配色、下载与 SFTP 选项"
         >
-          ⚙ 设置
+          <IconSettings size={13} /> 设置
         </button>
         <span className="sidebar-version">FerroSSH 0.1.0</span>
       </div>

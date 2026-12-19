@@ -1,4 +1,5 @@
 import type { WorkspaceSummary } from "../config";
+import { Modal } from "./Modal";
 
 interface Props {
   workspaces: WorkspaceSummary[];
@@ -20,8 +21,7 @@ function formatUpdated(seconds: number): string {
 /** 工作区管理（仿 VS Code 工作区）：保存一组标签页，之后一键恢复 */
 export function WorkspaceDialog({ workspaces, onOpen, onDelete, onSaveCurrent, onClose }: Props) {
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal workspace-modal" onClick={(e) => e.stopPropagation()}>
+    <Modal onClose={onClose} className="workspace-modal">
         <h2>工作区</h2>
         <div className="ws-hint">
           工作区把当前打开的标签页（连接信息，不含密码）保存到
@@ -66,7 +66,6 @@ export function WorkspaceDialog({ workspaces, onOpen, onDelete, onSaveCurrent, o
             关闭
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

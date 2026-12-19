@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use russh::client::{self, Handle};
 use russh::keys::agent::client::{AgentClient, AgentStream};
@@ -14,9 +15,41 @@ use russh::{Channel, ChannelMsg, ChannelStream, Disconnect};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
+use tokio::time::timeout;
 
 use crate::error::{Result, SshError};
 use crate::known_hosts::{HostKeyPolicy, HostKeyStatus};
+
+/// TCP 建连与 SSH 握手（每一跳 / 目标主机）的超时。
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// 保活间隔：超过该时间未收到服务端任何数据，就发送一条 keepalive 消息。
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// 连续这么多次 keepalive 无响应即判定连接失效并关闭（约 30 秒发现半开连接）。
+const KEEPALIVE_MAX: usize = 3;
+
+/// 统一的客户端配置：开启保活，及时发现拔网线 / NAT 超时 / 休眠唤醒后的半开连接。
+fn client_config() -> client::Config {
+    client::Config {
+        keepalive_interval: Some(KEEPALIVE_INTERVAL),
+        keepalive_max: KEEPALIVE_MAX,
+        nodelay: true,
+        ..client::Config::default()
+    }
+}
+
+/// 带超时的 TCP 建连（避免不可达主机长时间卡在「连接中」）。
+async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
+    let stream = timeout(CONNECT_TIMEOUT, TcpStream::connect((host, port)))
+        .await
+        .map_err(|_| {
+            SshError::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("连接 {host}:{port} 超时（{}s）", CONNECT_TIMEOUT.as_secs()),
+            ))
+        })??;
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
+}
 
 /// 认证方式。
 #[derive(Debug, Clone)]
@@ -204,7 +237,14 @@ where
         forwarded: forwarded_slot.clone(),
     };
 
-    let handle = client::connect_stream(config, stream, handler).await?;
+    let handle = timeout(CONNECT_TIMEOUT, client::connect_stream(config, stream, handler))
+        .await
+        .map_err(|_| {
+        SshError::Io(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("与 {host}:{port} 的 SSH 握手超时（{}s）", CONNECT_TIMEOUT.as_secs()),
+        ))
+    })??;
 
     let fingerprint = fingerprint_slot
         .lock()
@@ -236,7 +276,21 @@ where
             }
         },
         HostKeyPolicy::TrustAndRecord(known_hosts) => {
-            known_hosts.record(host, port, &fingerprint)?;
+            // 只信任「未知」主机：已记录相同指纹直接放行（不重复追加），
+            // 已记录不同指纹仍然拒绝，避免调用方误传 TrustAndRecord 绕过 mismatch 保护
+            match known_hosts.check(host, port, &fingerprint) {
+                HostKeyStatus::Match => {}
+                HostKeyStatus::Unknown { .. } => known_hosts.record(host, port, &fingerprint)?,
+                HostKeyStatus::Mismatch { expected, actual } => {
+                    let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
+                    return Err(SshError::HostKeyMismatch {
+                        host: host.to_string(),
+                        port,
+                        expected,
+                        actual,
+                    });
+                }
+            }
         }
     }
 
@@ -512,7 +566,7 @@ pub struct SshSession {
 
 impl SshSession {
     pub async fn connect(opts: &ConnectOptions) -> Result<Self> {
-        let config = Arc::new(client::Config::default());
+        let config = Arc::new(client_config());
         let mut jump_handles: Vec<Handle<ClientHandler>> = Vec::new();
 
         // 逐跳建立跳板机连接：每一跳都走上一跳的 direct-tcpip 通道
@@ -529,11 +583,7 @@ impl SshSession {
                         .await?;
                     Transport::Ssh(channel.into_stream())
                 }
-                None => {
-                    let tcp = TcpStream::connect((hop.host.as_str(), hop.port)).await?;
-                    let _ = tcp.set_nodelay(true);
-                    Transport::Tcp(tcp)
-                }
+                None => Transport::Tcp(connect_tcp(&hop.host, hop.port).await?),
             };
 
             let (mut handle, _fingerprint, _slot) = finish_handshake(
@@ -561,11 +611,7 @@ impl SshSession {
                     .await?;
                 Transport::Ssh(channel.into_stream())
             }
-            None => {
-                let tcp = TcpStream::connect((opts.host.as_str(), opts.port)).await?;
-                let _ = tcp.set_nodelay(true);
-                Transport::Tcp(tcp)
-            }
+            None => Transport::Tcp(connect_tcp(&opts.host, opts.port).await?),
         };
 
         let (mut handle, fingerprint, forwarded_slot) = finish_handshake(

@@ -2,12 +2,19 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { downloadDir } from "@tauri-apps/api/path";
 import type { ConfigOpenKind, ThemeFile } from "../config";
+import { IconReset } from "./Icon";
+import { Modal } from "./Modal";
 import {
   DEFAULT_SETTINGS,
   MAX_FONT_SIZE,
+  MAX_LINE_HEIGHT,
+  MAX_RATE_LIMIT_KB,
   MAX_SIDEBAR_WIDTH,
   MIN_FONT_SIZE,
+  MIN_LINE_HEIGHT,
   MIN_SIDEBAR_WIDTH,
+  SFTP_CONFLICT_OPTIONS,
+  TERMINAL_FONT_OPTIONS,
   TERMINAL_SCHEME_OPTIONS,
   THEME_OPTIONS,
   type Settings,
@@ -33,10 +40,19 @@ function ResetButton({ show, onReset }: { show: boolean; onReset: () => void }) 
   if (!show) return null;
   return (
     <button type="button" className="settings-reset" title="恢复默认值" onClick={onReset}>
-      ↺
+      <IconReset size={13} />
     </button>
   );
 }
+
+type SettingsCategory = "appearance" | "terminal" | "sftp" | "config";
+
+const SETTINGS_CATEGORIES: { id: SettingsCategory; label: string }[] = [
+  { id: "appearance", label: "外观" },
+  { id: "terminal", label: "终端" },
+  { id: "sftp", label: "SFTP" },
+  { id: "config", label: "配置" },
+];
 
 /**
  * 设置弹窗（仿 VS Code）：搜索、已修改标记与单项重置、自定义主题、在 JSON 中编辑。
@@ -56,7 +72,15 @@ export function SettingsDialog({
   onReloadConfig,
 }: Props) {
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<SettingsCategory>("appearance");
+  const isPresetFont = TERMINAL_FONT_OPTIONS.some(
+    (option) => option.value === settings.terminalFontFamily,
+  );
+  const [customFont, setCustomFont] = useState(!isPresetFont);
+  const showCustomFont = customFont || !isPresetFont;
   const q = query.trim().toLowerCase();
+  /** 搜索时跨分类展示命中项；未搜索时只显示当前分类 */
+  const inCategory = (cat: SettingsCategory) => !!q || category === cat;
   const show = (...texts: string[]) => !q || texts.join(" ").toLowerCase().includes(q);
   const visible = (...texts: string[]) => texts.some((text) => show(text));
 
@@ -84,43 +108,59 @@ export function SettingsDialog({
   const brokenThemes = themes.filter((theme) => theme.error);
   const activeCustom = themes.find((theme) => theme.id === settings.customTheme);
 
-  const showAppearance = visible(
-    "外观",
-    "主题",
-    "theme",
-    "自定义主题",
-    "终端配色",
-    "terminal",
-    "字体",
-    "font",
-    "侧栏",
-    "sidebar",
-    "宽度",
-  );
-  const showSftp = visible(
-    "sftp",
-    "下载",
-    "download",
-    "隐藏文件",
-    "双栏",
-    "dualpane",
-    "showhidden",
-  );
-  const showConfig = visible(
-    "配置",
-    "config",
-    "settings.json",
-    "keybindings",
-    "快捷键",
-    "tasks",
-    "themes",
-    "目录",
-    "重新加载",
-  );
+  const showAppearance =
+    inCategory("appearance") &&
+    visible(
+      "外观",
+      "主题",
+      "theme",
+      "自定义主题",
+      "终端配色",
+      "terminal",
+      "侧栏",
+      "sidebar",
+      "宽度",
+    );
+  const showTerminal =
+    inCategory("terminal") &&
+    visible("终端", "字体", "font", "fontsize", "fontfamily", "字号", "行高", "lineheight");
+  const showSftp =
+    inCategory("sftp") &&
+    visible(
+      "sftp",
+      "下载",
+      "download",
+      "隐藏文件",
+      "双栏",
+      "dualpane",
+      "showhidden",
+      "同名",
+      "冲突",
+      "conflict",
+      "覆盖",
+      "重命名",
+      "跳过",
+      "限速",
+      "速率",
+      "rate",
+      "limit",
+    );
+  const showConfig =
+    inCategory("config") &&
+    visible(
+      "配置",
+      "config",
+      "settings.json",
+      "keybindings",
+      "快捷键",
+      "tasks",
+      "themes",
+      "目录",
+      "重新加载",
+    );
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal settings-modal" onClick={(e) => e.stopPropagation()}>
+    <Modal onClose={onClose} className="settings-modal">
         <div className="settings-head">
           <h2>设置</h2>
           <input
@@ -142,7 +182,28 @@ export function SettingsDialog({
           </button>
         </div>
 
-        {showAppearance && (
+        <div className="settings-layout">
+          <nav className="settings-nav" aria-label="设置分类">
+            {SETTINGS_CATEGORIES.map((cat) => {
+              const active = !q && category === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  aria-current={active ? "true" : undefined}
+                  className={`settings-nav-btn ${active ? "active" : ""}`}
+                  onClick={() => {
+                    setCategory(cat.id);
+                    setQuery("");
+                  }}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
+          </nav>
+          <div className="settings-content">
+            {showAppearance && (
           <div className="settings-section">
             <div className="settings-title">外观</div>
             {show("主题", "theme", "深色", "浅色", "跟随系统") && (
@@ -230,6 +291,42 @@ export function SettingsDialog({
                 />
               </div>
             )}
+            {show("侧栏宽度", "侧栏", "sidebar", "宽度") && (
+              <div className="settings-row">
+                <span className="settings-label">侧栏宽度</span>
+                <div className="settings-font">
+                  <input
+                    type="range"
+                    min={MIN_SIDEBAR_WIDTH}
+                    max={MAX_SIDEBAR_WIDTH}
+                    step={4}
+                    value={settings.sidebarWidth}
+                    onChange={(e) =>
+                      onChange({
+                        sidebarWidth: Math.min(
+                          MAX_SIDEBAR_WIDTH,
+                          Math.max(
+                            MIN_SIDEBAR_WIDTH,
+                            Number(e.target.value) || DEFAULT_SETTINGS.sidebarWidth,
+                          ),
+                        ),
+                      })
+                    }
+                  />
+                  <span className="mono settings-font-value">{settings.sidebarWidth}px</span>
+                </div>
+                <ResetButton
+                  show={settings.sidebarWidth !== DEFAULT_SETTINGS.sidebarWidth}
+                  onReset={() => onChange({ sidebarWidth: DEFAULT_SETTINGS.sidebarWidth })}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {showTerminal && (
+          <div className="settings-section">
+            <div className="settings-title">终端</div>
             {show("终端字体", "字体大小", "fontsize", "font") && (
               <div className="settings-row">
                 <span className="settings-label">终端字体大小</span>
@@ -272,33 +369,74 @@ export function SettingsDialog({
                 />
               </div>
             )}
-            {show("侧栏宽度", "侧栏", "sidebar", "宽度") && (
+            {show("终端字体", "字体族", "fontfamily", "font") && (
               <div className="settings-row">
-                <span className="settings-label">侧栏宽度</span>
+                <span className="settings-label">终端字体</span>
+                <div className="settings-font">
+                  <select
+                    value={showCustomFont ? "__custom__" : settings.terminalFontFamily}
+                    onChange={(e) => {
+                      if (e.target.value === "__custom__") {
+                        setCustomFont(true);
+                        return;
+                      }
+                      setCustomFont(false);
+                      onChange({ terminalFontFamily: e.target.value });
+                    }}
+                  >
+                    {TERMINAL_FONT_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                    <option value="__custom__">自定义…</option>
+                  </select>
+                  {showCustomFont && (
+                    <input
+                      className="settings-input"
+                      placeholder="例如：JetBrains Mono, monospace"
+                      value={settings.terminalFontFamily}
+                      onChange={(e) => onChange({ terminalFontFamily: e.target.value })}
+                    />
+                  )}
+                </div>
+                <ResetButton
+                  show={settings.terminalFontFamily !== DEFAULT_SETTINGS.terminalFontFamily}
+                  onReset={() => {
+                    setCustomFont(false);
+                    onChange({ terminalFontFamily: DEFAULT_SETTINGS.terminalFontFamily });
+                  }}
+                />
+              </div>
+            )}
+            {show("行高", "lineheight", "line height", "字体") && (
+              <div className="settings-row">
+                <span className="settings-label">终端行高</span>
                 <div className="settings-font">
                   <input
                     type="range"
-                    min={MIN_SIDEBAR_WIDTH}
-                    max={MAX_SIDEBAR_WIDTH}
-                    step={4}
-                    value={settings.sidebarWidth}
-                    onChange={(e) =>
+                    min={MIN_LINE_HEIGHT}
+                    max={MAX_LINE_HEIGHT}
+                    step={0.05}
+                    value={settings.terminalLineHeight}
+                    onChange={(e) => {
+                      const value = Number(e.target.value);
                       onChange({
-                        sidebarWidth: Math.min(
-                          MAX_SIDEBAR_WIDTH,
-                          Math.max(
-                            MIN_SIDEBAR_WIDTH,
-                            Number(e.target.value) || DEFAULT_SETTINGS.sidebarWidth,
-                          ),
-                        ),
-                      })
-                    }
+                        terminalLineHeight: Number.isFinite(value)
+                          ? value
+                          : DEFAULT_SETTINGS.terminalLineHeight,
+                      });
+                    }}
                   />
-                  <span className="mono settings-font-value">{settings.sidebarWidth}px</span>
+                  <span className="mono settings-font-value">
+                    {settings.terminalLineHeight.toFixed(2)}
+                  </span>
                 </div>
                 <ResetButton
-                  show={settings.sidebarWidth !== DEFAULT_SETTINGS.sidebarWidth}
-                  onReset={() => onChange({ sidebarWidth: DEFAULT_SETTINGS.sidebarWidth })}
+                  show={settings.terminalLineHeight !== DEFAULT_SETTINGS.terminalLineHeight}
+                  onReset={() =>
+                    onChange({ terminalLineHeight: DEFAULT_SETTINGS.terminalLineHeight })
+                  }
                 />
               </div>
             )}
@@ -332,6 +470,63 @@ export function SettingsDialog({
                 <ResetButton
                   show={settings.downloadMode !== DEFAULT_SETTINGS.downloadMode}
                   onReset={() => onChange({ downloadMode: DEFAULT_SETTINGS.downloadMode })}
+                />
+              </div>
+            )}
+            {show("同名文件", "冲突", "conflict", "覆盖", "重命名", "跳过") && (
+              <div className="settings-row">
+                <span className="settings-label">同名文件处理</span>
+                <div className="seg-group" role="group" aria-label="同名文件冲突处理策略">
+                  {SFTP_CONFLICT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`seg-btn ${
+                        settings.sftpConflictPolicy === opt.id ? "active" : ""
+                      }`}
+                      aria-pressed={settings.sftpConflictPolicy === opt.id}
+                      onClick={() => onChange({ sftpConflictPolicy: opt.id })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <ResetButton
+                  show={settings.sftpConflictPolicy !== DEFAULT_SETTINGS.sftpConflictPolicy}
+                  onReset={() =>
+                    onChange({ sftpConflictPolicy: DEFAULT_SETTINGS.sftpConflictPolicy })
+                  }
+                />
+              </div>
+            )}
+            {show("限速", "速率", "rate", "limit") && (
+              <div className="settings-row">
+                <span className="settings-label">传输限速</span>
+                <div className="settings-dir">
+                  <input
+                    className="settings-input"
+                    type="number"
+                    min={0}
+                    max={MAX_RATE_LIMIT_KB}
+                    step={64}
+                    value={settings.sftpRateLimitKB}
+                    placeholder="0 表示不限速"
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      onChange({
+                        sftpRateLimitKB: Number.isFinite(next)
+                          ? Math.min(MAX_RATE_LIMIT_KB, Math.max(0, Math.round(next)))
+                          : 0,
+                      });
+                    }}
+                  />
+                  <span className="settings-unit">KB/s（0 表示不限速）</span>
+                </div>
+                <ResetButton
+                  show={settings.sftpRateLimitKB !== DEFAULT_SETTINGS.sftpRateLimitKB}
+                  onReset={() =>
+                    onChange({ sftpRateLimitKB: DEFAULT_SETTINGS.sftpRateLimitKB })
+                  }
                 />
               </div>
             )}
@@ -434,6 +629,9 @@ export function SettingsDialog({
           </div>
         )}
 
+          </div>
+        </div>
+
         <div className="modal-actions">
           <button
             type="button"
@@ -446,7 +644,6 @@ export function SettingsDialog({
             完成
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

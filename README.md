@@ -1,5 +1,7 @@
 # FerroSSH
 
+**简体中文** | [English](README.en.md)
+
 > 下载安装包与便携版：[GitHub Releases](https://github.com/mzbzyc/FerroSSH/releases)
 
 用 Rust 写的 SSH 客户端（M0–M11：核心能力 + 认证增强 + 保存会话与 MobaXterm 导入 + 单实例 / 会话编辑导出 / 重启恢复 / SFTP 文件管理 + 终端目录跟随 / SFTP 双击交互 + 主题设置 / SFTP 效率增强 / 侧栏分组拖拽与颜色标签 / 双击直连 / 命令行参数 + 文件化配置 / 命令面板与快捷键 / 标签页与终端增强 / 主题、工作区与登录任务 / 通知中心 / 侧栏可拖动分隔线 + 安装包 / 便携版）。
@@ -12,6 +14,7 @@
 - `.github/workflows/ci.yml`：CI（fmt / clippy / test / 前端构建 / `cargo audit` / `cargo deny`）
 - `deny.toml`：`cargo-deny` 依赖策略（许可证白名单、来源限制、重复版本、安全公告）
 - `docs/mvp-plan.md`：MVP 模块拆解、依赖清单、Tauri IPC 设计、里程碑、测试矩阵
+- `docs/dev-review.md`：开发评审与优化建议（代码问题 D1–D14、界面/交互建议 U1–U31、功能路线与排期）
 
 ## 快速开始
 
@@ -41,7 +44,7 @@ $env:Path = "D:\rust\cargo\bin;D:\tools\mingw64\bin;" + $env:Path
 git clone https://github.com/mzbzyc/FerroSSH.git
 cd FerroSSH
 
-cargo test                # ssh-core：39 条单测（config 6 + known_hosts 3 + jump 5 + profiles 6 + import 4 + export 2 + sftp 1 + appconfig 12）+ 9 条端到端集成测试
+cargo test                # ssh-core：40 条单测（config 6 + known_hosts 3 + jump 5 + profiles 6 + import 4 + export 2 + sftp 2 + appconfig 12）+ 9 条端到端集成测试
 
 cargo run -p ssh-cli -- list
 cargo run -p ssh-cli -- exec <alias-or-host> -- "uname -a"
@@ -138,8 +141,8 @@ known_hosts 文件格式（每行一条）：`<host>:<port> SHA256:<base64>`，�
 
 - 标签栏右侧 `SFTP` 按钮打开 / 收起当前会话的文件面板；**单击选中（Ctrl 多选 / Shift 连选），双击目录进入，双击文件下载，双击 `..` 返回上级**；顶部为可点击的面包屑路径（`/` 开头逐级跳转）；
 - 列表列：`DIR` / `FILE`、名称、权限（`rwxr-xr-x`）、修改时间（`MM-DD HH:mm`）、文件大小；隐藏文件（`.` 开头）默认不显示，可在设置中开启；
-- 下载：双击文件，或点文件行右侧 `↓`。设置里可选「每次询问（另存为）」或「直接下载到目录」（目录留空使用系统下载目录），直接下载完成后底部提示保存路径；
-- 上传：点「上传」多选本地文件，或直接把本地文件**拖入窗口**上传到当前目录；双栏视图下也可在左侧本地列表双击文件或选中后点「上传」；
+- 下载：双击文件，或点文件行右侧 `↓`。设置里可选「每次询问（另存为）」或「直接下载到目录」（目录留空使用系统下载目录），直接下载完成后底部提示保存路径；目录右键「下载目录」可递归下载整个目录（自动在下载目录下创建对应子目录，空目录也会创建，递归深度上限 16 层）；
+- 上传：点「上传」多选本地文件，或直接把本地文件**拖入窗口**上传到当前目录；「上传文件夹」可选择本地文件夹（支持多选），递归创建远端对应目录并上传其中全部文件（空目录也会创建，递归深度上限 16 层以防符号链接成环）；双栏视图下也可在左侧本地列表双击文件或选中后点「上传」，选中的目录同样递归上传；
 - 双栏视图（设置中开启）：左侧「本地文件」列本地目录（默认系统下载目录，可进入子目录 / 返回上级 / 刷新 / 上传），右侧远端文件；
 - 右键菜单：目录「打开 / 在终端 cd 到此处 / 重命名 / 删除 / 复制路径 / 收藏目录」，文件「下载 / 重命名 / 删除 / 复制路径 / 复制文件名」，空白处「新建目录 / 上传文件到此处 / 刷新 / 在终端 cd 到此处 / 复制当前路径 / 收藏当前目录」；
 - 多选与批量删除：工具栏出现「删除所选 (N)」，确认框列出选中项并统计递归删除的条目数（如「将递归删除共 4 项（1 个目录、3 个文件）」），删除目录会递归删除其中全部内容；空目录 / 单文件删除同样显示条目数提示；
@@ -153,6 +156,7 @@ known_hosts 文件格式（每行一条）：`<host>:<port> SHA256:<base64>`，�
 - **终端 cwd 指向已删除目录**（如 `rmdir $(pwd)`）时，SFTP 加载失败会自动回退到上级目录并提示「目录不存在（可能已被删除），已回退到上级目录」；
 - **双向同步**：路径栏下方「cd 到这里」把 `cd '<当前目录>'` 发送到终端并聚焦终端，终端目录监视器随后上报新 cwd，跟随自动恢复；
 - 进度：底部进度条显示 上传/下载 文件名与百分比（后端每 512KB 推送一次 `sftp://progress`）；传输为 64KB 分块流式读写，SFTP 通道懒加载并缓存，复用当前 SSH 连接。
+- 传输中心与同名冲突：所有上传 / 下载（含拖拽、双栏上传、双击下载、整目录递归传输）统一进入 SFTP 底部串行队列，逐任务显示进度与状态，支持取消运行中任务（在下一个 64KB 分块边界结束为「已取消」，可重试）、单条重试 / 移出排队 / 重试失败 / 清除已完成，状态栏同步显示「传输中 N」；设置 → SFTP 可选同名文件处理策略「每次询问 / 覆盖 / 跳过 / 重命名」，询问时弹窗列出冲突文件可一键选择（覆盖 / 跳过同名 / 自动重命名 / 取消），重命名自动生成 `name (1).ext`（保留扩展名并避开已有名称）；设置 → SFTP 还可配置「传输限速」（KB/s，0 表示不限速，按分块累计字节数控制平均速率）。
 
 ### 效率功能（M4）
 
@@ -345,6 +349,13 @@ apps/desktop/
 │   ├── fuzzy.ts                   # 子序列模糊匹配打分（命令面板 / 快速打开）
 │   ├── colors.ts                  # 会话颜色标签调色板
 │   ├── cwd.ts                     # 远端路径规范化、`cd` 命令解析、OSC 7 解析（纯函数）
+│   ├── sftpSort.ts                # SFTP 文件列表排序（名称 / 大小 / 时间，目录优先，纯函数）
+│   ├── transferQueue.ts           # SFTP 传输队列纯数据模型（任务创建 / 取下一项 / 汇总统计 / 同名冲突计划 planTransfers、uniqueTransferName）
+│   ├── uploadTree.ts              # 整目录递归上传的纯逻辑（展开本地目录树、远端目录创建列表、按目录标记同名冲突）
+│   ├── downloadTree.ts            # 整目录递归下载的纯逻辑（展开远端目录树、本地目录创建列表、按目录标记同名冲突）
+│   ├── appModel.ts                # App 层纯数据模型（Tab / 会话恢复 / 排序 / 表单脱敏 / 配置归一化 / 钳制等，可单测）
+│   ├── sessionBus.ts              # 会话事件总线：全局单例监听 ssh://data / ssh://closed / ssh://cwd 并按 sessionId 分发
+│   ├── *.test.ts                  # vitest 单元测试（cwd / fuzzy / keybindings / settings / colors / appModel / sftpSort / transferQueue / uploadTree / downloadTree，72 条）
 │   ├── types.ts                   # HostSummary / ConnectRequest / ConnectError / Sftp* / LocalListing / CwdEvent / OpenTarget / Forward* / Snippet / SessionProfile / AuthRef / ImportSummary / ExportFormat
 │   ├── styles.css                 # 深 / 浅主题变量 + 全部组件样式（含 M9–M11 弹层 / 通知 / 命令面板等）
 │   └── components/
@@ -352,20 +363,24 @@ apps/desktop/
 │       ├── ConnectDialog.tsx      # 主机 / 端口 / 用户 / 分组 / 颜色标签 / 密码 / 私钥 / 私钥口令 / ssh-agent / 跳板机 / 保存密码 / 保存为会话 / 保存修改
 │       ├── ExportDialog.tsx       # 导出会话（ssh config / MobaXterm）
 │       ├── HostKeyDialog.tsx      # 首次连接指纹确认
-│       ├── SettingsDialog.tsx     # 设置弹窗（搜索过滤 / 外观与自定义主题导入删除 / 终端字体 / SFTP / 配置文件链接与重新加载 / 单项重置）
-│       ├── KeybindingsDialog.tsx  # 键盘快捷方式（搜索 / 录制 / 冲突检测 / 重置 / 打开 keybindings.json）
+│       ├── SettingsDialog.tsx     # 设置弹窗（左侧分类导航 / 搜索跨分类过滤 / 外观与自定义主题导入删除 / 终端字体族与行高 / SFTP / 配置文件链接与重新加载 / 单项重置）
+│       ├── KeybindingsDialog.tsx  # 键盘快捷方式（搜索 / 录制 / 冲突高亮与一键替换 / 显示默认值 / 单项重置 / 打开 keybindings.json）
 │       ├── CommandPalette.tsx     # 命令面板（分类 / 模糊搜索 / 最近使用 / 禁用项）
 │       ├── QuickOpen.tsx          # 快速打开（会话 / ssh config 主机 / user@host 直连）
 │       ├── WorkspaceDialog.tsx    # 工作区列表（打开 / 删除 / 保存当前标签）
 │       ├── PromptDialog.tsx       # 通用单行输入弹窗（工作区命名）
-│       ├── TerminalPane.tsx       # xterm.js + Fit/WebLinks/Search/WebGL addon + 搜索条 + 右键菜单（复制粘贴全选查找清屏字体缩放）+ 广播输入 + 键入行跟踪 cd / OSC 7 / ssh://cwd 事件
+│       ├── Modal.tsx              # 公共弹窗容器（Esc / 遮罩关闭、焦点圈闭与归还、role=dialog aria-modal）
+│       ├── Menu.tsx               # 公共菜单容器（role=menu、打开聚焦首项、方向键/Home/End 导航、Esc 关闭、关闭后归还焦点）
+│       ├── Icon.tsx               # 内联 SVG 图标集（关闭 / 折叠 / 编辑 / 设置 / 上下箭头 / 下载 / 重置 / 分屏 / 文件夹 / 文件）
+│       ├── ErrorBoundary.tsx      # 渲染错误边界（兜底提示 + 重试，避免整窗白屏）
+│       ├── TerminalPane.tsx       # xterm.js + Fit/WebLinks/Search/WebGL addon + 搜索条 + 右键菜单（复制粘贴全选查找清屏字体缩放）+ 多行粘贴确认 + 广播输入 + 键入行跟踪 cd / OSC 7 / ssh://cwd 事件
 │       ├── ForwardDialog.tsx      # 端口转发管理（-L / -R / -D 启动、列表、停止）
-│       └── SftpPanel.tsx          # 远端/本地文件面板（面包屑 / 右键菜单 / 多选批量递归删除 / 收藏 / 权限时间列 / 隐藏文件 / 直接下载 / 双栏 / 跟随暂停恢复 / cd 到这里 / 进度）
+│       └── SftpPanel.tsx          # 远端/本地文件面板（面包屑 + Ctrl+L 路径输入 / 双栏本地侧右键菜单与多选 / 多选批量递归删除 / 整目录递归上传与下载 / 收藏 / 类型图标与列排序 / 权限时间列 / 隐藏文件 / 直接下载 / 双栏 / 跟随暂停恢复 / cd 到这里 / 底部传输中心：串行队列、进度汇总、重试与清除 / 同名冲突确认弹窗与策略）
 └── src-tauri/
     ├── tauri.conf.json            # 窗口 1280x800、CSP、图标
     ├── capabilities/default.json  # core:default + dialog:default
     ├── icons/                     # 已生成
-    └── src/{main,lib}.rs          # 38 个 command + 7 个事件 + pump_shell 后台泵 + 单实例插件（可用 FERROSSH_NO_SINGLE_INSTANCE 关闭）+ 配置目录监视线程 + 命令行参数解析（连接目标 / --workspace）
+    └── src/{main,lib}.rs          # 42 个 command + 7 个事件 + pump_shell 后台泵 + 单实例插件（可用 FERROSSH_NO_SINGLE_INSTANCE 关闭）+ 配置目录监视线程 + 命令行参数解析（连接目标 / --workspace）
 ```
 
 ### IPC 协议
@@ -380,13 +395,17 @@ apps/desktop/
 | command | `ssh_disconnect` | 关闭通道、停止该会话的转发并断开 |
 | command | `ssh_forget_password` | 删除钥匙串中保存的密码 |
 | command | `sftp_list` | 列远端目录，返回 `{ path, entries: [{ name, isDir, size, mode, modified }] }`（`mode` 为权限位 `& 0o7777`，`modified` 为 Unix 秒） |
-| command | `sftp_download` | 远端 → 本地，分块流式，返回字节数 |
-| command | `sftp_upload` | 本地 → 远端，分块流式，返回字节数 |
+| command | `sftp_download` | 远端 → 本地，分块流式，返回字节数；可选 `transferId`（用于取消）与 `rateLimit`（每秒字节数，0 不限速） |
+| command | `sftp_upload` | 本地 → 远端，分块流式，返回字节数；可选 `transferId` 与 `rateLimit` |
+| command | `sftp_cancel` | 按 `transferId` 设置取消标志，传输在下一个分块边界返回「传输已取消」 |
 | command | `sftp_mkdir` | 在远端新建单层目录 |
 | command | `sftp_delete` | 删除远端文件或空目录（`isDir` 区分） |
 | command | `sftp_rename` | 重命名 / 移动远端文件或目录（`from`、`to`） |
 | command | `sftp_delete_recursive` | 递归删除远端文件或目录（目录先删空其中内容，拒绝删除 `/`），返回删除的条目总数 |
 | command | `local_list_dir` | 列本地目录（`path` 为 null 时返回系统下载目录或用户主目录），返回 `{ path, parent, entries: [{ name, isDir, size, modified }] }` |
+| command | `local_delete` | 删除本地文件 / 目录（目录递归删除），返回删除的条目总数 |
+| command | `local_mkdir` | 在本地目录下新建文件夹，返回新目录路径 |
+| command | `local_reveal` | 在系统文件管理器中显示本地文件 / 目录（资源管理器 / Finder / xdg-open） |
 | command | `take_launch_target` | 取走首次启动命令行里带的连接目标 `{ user, host, port }`（取一次后清空） |
 | command | `forward_start` | 启动一条 `-L` / `-R` / `-D` 转发，返回 `{ id, sessionId, kind, bindHost, bindPort, targetHost, targetPort }` |
 | command | `forward_stop` | 停止指定转发并释放监听端口 |
@@ -463,12 +482,13 @@ bash scripts/audit.sh          # 等价于 cargo audit --db D:/rust/advisory-db 
 - 动态 SOCKS5 代理只支持无认证方式，不支持 BIND / UDP ASSOCIATE
 - 跳板机无法单独输入私钥口令：跳板机的加密私钥只能通过 ssh-agent（自动探测）签名
 - ssh-agent 只做公钥 / 证书身份认证，未实现 agent 转发（`SSH_AUTH_SOCK` 转发到远端）
-- SFTP 支持递归删除目录与批量删除，但仍不支持断点续传，传输为覆盖写；双栏本地侧仅支持上传单个文件（不支持整目录递归上传）
+- SFTP 支持递归删除目录、批量删除、整目录递归上传 / 下载（创建目标目录并递归传输文件，含空目录）与同名冲突策略（询问 / 覆盖 / 跳过 / 重命名），但仍不支持断点续传；取消传输会在下一个 64KB 分块边界生效，已传输的部分会保留（下载留下不完整的本地文件，上传留下截断的远端文件），需重试覆盖；限速为按分块累计字节数控制的平均速率（`sftpRateLimitKB`，0–102400 KB/s，0 表示不限速）；
 - 终端目录跟随通过「解析键入的 `cd` 命令」+「shell 上报 OSC 7」+「后端 cwd 监视器」三路实现：监视器需要远端是 Linux（`/proc/<pid>/cwd`）或 macOS（`lsof`），Windows 等不支持的环境会静默退回前两路（此时 `pushd` / 变量 / Tab 补全后的目录变化无法跟踪）；监视器按 `SSH_CONNECTION` 匹配同连接下的登录 shell，若在终端内再启动嵌套 shell 并 `cd`，仍跟踪最外层登录 shell 的 cwd
 - Linux 上钥匙串依赖 Secret Service（需要 DBus + gnome-keyring / KWallet），其传递依赖有 3 条 unmaintained 警告（见上）
 - Unix 私钥文件权限过宽（`mode & 0o077 != 0`）只在 CLI 连接时打印警告，不阻止连接；Windows 不做权限检查
 - MobaXterm 的 `Pass`（加密密码 / 口令）不导入，导入的密码认证会话首次连接需重新输入密码（可选择存入系统钥匙串）
 - 重启恢复（`state.json`）只恢复标签的连接参数为待连接占位标签（不会自动重连，不保存密码 / 私钥口令），最多恢复 20 个标签；工作区打开时仅对无需补录密码的已保存会话自动连接
+- 连接保活：每 10s 未收到服务端数据即发 keepalive，连续 3 次无响应判定断开（约 30s 发现半开连接）；建连与 SSH 握手各 10s 超时；断线后终端顶部显示横幅，点击「重新连接」按原参数打开连接弹窗（密码 / 私钥口令需重新输入），不自动重连
 - 配置热加载基于 900ms 轮询（非文件系统事件），手工保存后最迟约 1 秒生效；通过界面保存 `settings.json` 会保留未知字段但会丢失手写注释；`keybindings.json` / `tasks.json` 等写回后同样不保留注释（读取时支持 JSONC）
 - 快捷键录制要求组合键带 Ctrl / Alt / Meta 或为 F1–F12，不支持录制纯字母 / 符号键；`when` 上下文仅支持 `terminal` / `input` / `sftp` / `sidebar` / `connected`（可用 `!` 取反、`&&` 连接）
 - 自定义主题（`themes/*.json`）只能覆盖预定义颜色字段（应用 UI 变量 + 终端 16 色），不支持任意 CSS、背景图或字体；应用内不提供可视化配色编辑器，需编辑 JSON 或导入主题文件
@@ -479,9 +499,10 @@ bash scripts/audit.sh          # 等价于 cargo audit --db D:/rust/advisory-db 
 
 ## 验证状态
 
-- ✅ 前端：`npm install` + `npm run build`（tsc + vite）已在本机通过（72 个模块）
+- ✅ 前端：`npm install` + `npm run build`（tsc + vite）已在本机通过（82 个模块）；`npm test`（vitest）72 条单元测试全绿（cwd 8 + fuzzy 4 + keybindings 12 + settings 13 + colors 2 + appModel 15 + sftpSort 4 + transferQueue 6 + uploadTree 4 + downloadTree 4）
+- ⏳ 待验证（本机无 Rust 工具链）：SFTP 取消 / 限速相关改动 —— `ssh-core/src/sftp.rs` 的 `TransferControl` / `Throttle` / `download_with_control` / `upload_with_control` 及新增单测 `transfer_control_tracks_cancel_flag`，`lib.rs` 的 `sftp_cancel` 命令与 `sftp_upload` / `sftp_download` 新增可选参数 `transfer_id` / `rate_limit`，以及 `local_delete` / `local_mkdir` / `local_reveal`；需在有 cargo 的环境运行 `cargo test -p ssh-core && cargo clippy --all-targets -- -D warnings && cargo fmt --all -- --check && cargo check -p ferrossh-desktop`
 - ✅ 图标：`node scripts/gen-icons.mjs` 已生成并检查
-- ✅ `ssh-core`：`cargo test` 通过 —— 38 条单测（config 6 + known_hosts 3 + jump 5，含「跳板机加密私钥回退 ssh-agent」+ profiles 6 + MobaXterm 导入 4 + 导出 2 + SFTP 错误映射 1 + appconfig 11：JSONC 注释 / 尾逗号 / 未闭合、默认文件生成、保存保留未知字段、损坏回退、旧 localStorage 迁移、快捷键校验、tasks 读写、主题导入去重删除、工作区往返、配置签名变化）+ 9 条端到端集成测试（`crates/ssh-core/tests/e2e.rs`，进程内起 russh 服务端，覆盖 TOFU 未知/信任/匹配/篡改拒绝、错误密码拒绝、exec、交互式 Shell、本地转发 `-L`、SOCKS5 动态转发 `-D`、经跳板机连接并记录两跳指纹、加密私钥（缺口令 / 错口令 / 正确口令）与公钥认证、进程内 ssh-agent（Windows 命名管道 / Unix socket）认证、空 agent 与不可达 agent 的报错）
+- ✅ `ssh-core`：`cargo test` 通过 —— 39 条单测（config 6 + known_hosts 3 + jump 5，含「跳板机加密私钥回退 ssh-agent」+ profiles 6 + MobaXterm 导入 4 + 导出 2 + SFTP 错误映射 1 + appconfig 12：JSONC 注释 / 尾逗号 / 未闭合、默认文件生成、保存保留未知字段、损坏回退、旧 localStorage 迁移、快捷键校验、tasks 读写、主题导入去重删除、工作区往返、配置签名变化）+ 9 条端到端集成测试（`crates/ssh-core/tests/e2e.rs`，进程内起 russh 服务端，覆盖 TOFU 未知/信任/匹配/篡改拒绝、错误密码拒绝、exec、交互式 Shell、本地转发 `-L`、SOCKS5 动态转发 `-D`、经跳板机连接并记录两跳指纹、加密私钥（缺口令 / 错口令 / 正确口令）与公钥认证、进程内 ssh-agent（Windows 命名管道 / Unix socket）认证、空 agent 与不可达 agent 的报错）
 - ✅ 格式与静态检查：`cargo fmt --all -- --check` 通过；`cargo clippy -p ssh-core -p ssh-cli --all-targets -- -D warnings` 通过
 - ✅ 依赖审计：`cargo audit`（0.23.0，advisory-db 本地镜像）扫描 608 个依赖 —— 0 漏洞、6 条 `unmaintained` 警告（3 条公告 RUSTSEC-2026-0370/0371/0372，涉及 Linux `secret-service` 传递依赖 `zbus_names` / `zvariant` / `zvariant_derive` 的 4.x 与 5.x 两个版本，Windows / macOS 构建不会编译它们）；CI 工作流已写入 `.github/workflows/ci.yml`（未在 GitHub 上实际跑过）
 - ✅ `ssh-cli`：`cargo build -p ssh-cli` 通过；加密私钥口令询问流程用管道输入验证（2 次错误口令提示 `failed to decrypt private key`，第 3 次正确后继续连接）

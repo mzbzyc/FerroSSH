@@ -2,6 +2,7 @@ import { useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import * as api from "../api";
 import type { ExportFormat } from "../types";
+import { Modal } from "./Modal";
 
 interface Props {
   /** 「我的会话」中的会话数量 */
@@ -39,8 +40,7 @@ export function ExportDialog({ count, onClose, onDone }: Props) {
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+    <Modal onClose={onClose} busy={busy}>
         <h2>导出会话</h2>
         <p className="muted">
           将「我的会话」中的 {count} 条会话导出为以下格式（不包含密码与私钥口令）。
@@ -80,7 +80,6 @@ export function ExportDialog({ count, onClose, onDone }: Props) {
             {busy ? "导出中…" : "选择位置并导出"}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

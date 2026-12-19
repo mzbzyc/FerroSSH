@@ -90,7 +90,24 @@ impl KnownHosts {
     }
 
     /// 追加记录一条指纹（目录不存在时自动创建）。
+    ///
+    /// - 已记录相同指纹：直接返回 `Ok(())`，不重复追加；
+    /// - 已记录**不同**指纹：返回 `AlreadyExists` 错误，绝不覆盖既有信任
+    ///   （防止 `TrustAndRecord` 在主机密钥变更后被误用而绕过 mismatch 保护）。
     pub fn record(&self, host: &str, port: u16, fingerprint: &str) -> std::io::Result<()> {
+        match self.check(host, port, fingerprint) {
+            HostKeyStatus::Match => return Ok(()),
+            HostKeyStatus::Mismatch { expected, .. } => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!(
+                        "known_hosts 中 {} 已记录不同指纹（{expected}），拒绝写入 {fingerprint}",
+                        host_key(host, port)
+                    ),
+                ));
+            }
+            HostKeyStatus::Unknown { .. } => {}
+        }
         if let Some(parent) = self.path.parent() {
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)?;
@@ -171,6 +188,29 @@ mod tests {
                 actual: "SHA256:NEW".to_string()
             }
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn conflicting_fingerprint_is_rejected() {
+        let path = temp_path("conflict");
+        let kh = KnownHosts::load(&path);
+        kh.record("web", 22, "SHA256:OLD").unwrap();
+
+        // 不同指纹必须拒绝写入，原有记录保持不变
+        let err = kh.record("web", 22, "SHA256:NEW").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            kh.check("web", 22, "SHA256:NEW"),
+            HostKeyStatus::Mismatch {
+                expected: "SHA256:OLD".to_string(),
+                actual: "SHA256:NEW".to_string()
+            }
+        );
+        // 相同指纹重复记录是幂等的，不追加重复行
+        kh.record("web", 22, "SHA256:OLD").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 1);
         let _ = std::fs::remove_file(&path);
     }
 

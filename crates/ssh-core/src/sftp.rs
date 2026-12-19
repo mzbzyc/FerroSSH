@@ -3,7 +3,9 @@
 //! 上传 / 下载均为 64KB 分块流式读写，通过回调上报进度，避免大文件一次性占满内存。
 
 use std::path::Path;
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 use russh::client::Handle;
 use russh_sftp::client::SftpSession;
@@ -24,6 +26,56 @@ fn join_remote(dir: &str, name: &str) -> String {
 
 /// 分块大小：64KB，兼顾吞吐与进度反馈粒度。
 const CHUNK_SIZE: usize = 64 * 1024;
+
+/// 传输控制：可选的取消标志 + 限速（字节 / 秒，0 表示不限速）。
+#[derive(Clone, Default)]
+pub struct TransferControl {
+    cancel: Option<Arc<AtomicBool>>,
+    rate_limit: u64,
+}
+
+impl TransferControl {
+    /// `rate_limit` 为每秒字节数上限，0 表示不限速。
+    pub fn new(cancel: Option<Arc<AtomicBool>>, rate_limit: u64) -> Self {
+        Self { cancel, rate_limit }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
+}
+
+/// 按累计字节数与速率上限计算需要等待的时间，让平均速率贴近上限。
+struct Throttle {
+    started: Instant,
+    rate: u64,
+}
+
+impl Throttle {
+    fn new(rate: u64) -> Self {
+        Self {
+            started: Instant::now(),
+            rate,
+        }
+    }
+
+    async fn wait(&self, done: u64) {
+        if self.rate == 0 {
+            return;
+        }
+        let expected = Duration::from_secs_f64(done as f64 / self.rate as f64);
+        let elapsed = self.started.elapsed();
+        if expected > elapsed {
+            tokio::time::sleep(expected - elapsed).await;
+        }
+    }
+}
+
+fn cancelled_error() -> SshError {
+    SshError::Sftp("传输已取消".to_string())
+}
 
 /// 把 russh-sftp 的错误翻译成对用户更友好的中文说明（保留动作与原因）。
 fn map_op_error(action: &str, err: russh_sftp::client::error::Error) -> SshError {
@@ -126,6 +178,24 @@ impl SftpClient {
         &self,
         remote: &str,
         local: &Path,
+        on_progress: F,
+    ) -> Result<u64>
+    where
+        F: FnMut(u64),
+    {
+        self.download_with_control(remote, local, &TransferControl::default(), on_progress)
+            .await
+    }
+
+    /// 带取消 / 限速控制的分块下载。
+    ///
+    /// 每块读写前后检查取消标志；取消时返回 `SshError::Sftp("传输已取消")`，
+    /// 已写入的本地文件会保留（不完整）。
+    pub async fn download_with_control<F>(
+        &self,
+        remote: &str,
+        local: &Path,
+        control: &TransferControl,
         mut on_progress: F,
     ) -> Result<u64>
     where
@@ -137,10 +207,14 @@ impl SftpClient {
             .await
             .map_err(|e| SshError::Sftp(e.to_string()))?;
         let mut local_file = tokio::fs::File::create(local).await?;
+        let throttle = Throttle::new(control.rate_limit);
 
         let mut buf = vec![0u8; CHUNK_SIZE];
         let mut done = 0u64;
         loop {
+            if control.is_cancelled() {
+                return Err(cancelled_error());
+            }
             let read = remote_file.read(&mut buf).await?;
             if read == 0 {
                 break;
@@ -148,6 +222,10 @@ impl SftpClient {
             local_file.write_all(&buf[..read]).await?;
             done += read as u64;
             on_progress(done);
+            throttle.wait(done).await;
+            if control.is_cancelled() {
+                return Err(cancelled_error());
+            }
         }
         local_file.flush().await?;
         Ok(done)
@@ -160,6 +238,23 @@ impl SftpClient {
         &self,
         local: &Path,
         remote: &str,
+        on_progress: F,
+    ) -> Result<u64>
+    where
+        F: FnMut(u64),
+    {
+        self.upload_with_control(local, remote, &TransferControl::default(), on_progress)
+            .await
+    }
+
+    /// 带取消 / 限速控制的分块上传（覆盖写）。
+    ///
+    /// 取消时返回 `SshError::Sftp("传输已取消")`，远端可能留下已写入的部分内容。
+    pub async fn upload_with_control<F>(
+        &self,
+        local: &Path,
+        remote: &str,
+        control: &TransferControl,
         mut on_progress: F,
     ) -> Result<u64>
     where
@@ -174,10 +269,14 @@ impl SftpClient {
             )
             .await
             .map_err(|e| SshError::Sftp(e.to_string()))?;
+        let throttle = Throttle::new(control.rate_limit);
 
         let mut buf = vec![0u8; CHUNK_SIZE];
         let mut done = 0u64;
         loop {
+            if control.is_cancelled() {
+                return Err(cancelled_error());
+            }
             let read = local_file.read(&mut buf).await?;
             if read == 0 {
                 break;
@@ -185,6 +284,10 @@ impl SftpClient {
             remote_file.write_all(&buf[..read]).await?;
             done += read as u64;
             on_progress(done);
+            throttle.wait(done).await;
+            if control.is_cancelled() {
+                return Err(cancelled_error());
+            }
         }
         remote_file.flush().await?;
         remote_file.shutdown().await?;
@@ -283,6 +386,20 @@ mod tests {
             error_message: code.to_string(),
             language_tag: String::new(),
         })
+    }
+
+    #[test]
+    fn transfer_control_tracks_cancel_flag() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let control = TransferControl::default();
+        assert!(!control.is_cancelled());
+        let flag = Arc::new(AtomicBool::new(false));
+        let control = TransferControl::new(Some(flag.clone()), 1024);
+        assert!(!control.is_cancelled());
+        flag.store(true, Ordering::Relaxed);
+        assert!(control.is_cancelled());
     }
 
     #[test]

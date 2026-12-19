@@ -118,7 +118,7 @@ export function KeybindingsDialog({
       .map((cmd) => {
         const eff = effective.get(cmd.id);
         const defaults = defaultKeysFor(cmd.id);
-        const conflictWith: string[] = [];
+        const conflictWith: { id: string; title: string; source: "user" | "default" }[] = [];
         if (eff) {
           for (const other of commands) {
             if (other.id === cmd.id) continue;
@@ -126,7 +126,9 @@ export function KeybindingsDialog({
             if (!otherEff) continue;
             // 默认绑定之间允许同键（例如同一命令多个键位不冲突；不同命令默认冲突理论上不存在）
             if (otherEff.source === "default" && eff.source === "default") continue;
-            if (conflicts(eff.binding, otherEff.binding)) conflictWith.push(other.title);
+            if (conflicts(eff.binding, otherEff.binding)) {
+              conflictWith.push({ id: other.id, title: other.title, source: otherEff.source });
+            }
           }
         }
         return { cmd, eff, defaults, conflictWith };
@@ -148,6 +150,12 @@ export function KeybindingsDialog({
 
   const resetCommand = (commandId: string) => {
     onChange(normalizeBindings(userBindings).filter((binding) => binding.command !== commandId));
+  };
+
+  /** 一键替换：移除冲突命令的自定义键位（自定义键位优先于默认键位，替换后当前命令生效） */
+  const replaceConflicts = (conflictIds: string[]) => {
+    const ids = new Set(conflictIds);
+    onChange(normalizeBindings(userBindings).filter((binding) => !ids.has(binding.command)));
   };
 
   return (
@@ -181,7 +189,10 @@ export function KeybindingsDialog({
           <div className="kb-body">
             {rows.length === 0 && <div className="kb-empty">没有匹配的命令</div>}
             {rows.map(({ cmd, eff, defaults, conflictWith }) => (
-              <div key={cmd.id} className="kb-row">
+              <div
+                key={cmd.id}
+                className={`kb-row ${conflictWith.length > 0 ? "conflict" : ""}`}
+              >
                 <span className="kb-cmd">
                   <span className="kb-cat">{cmd.category}</span>
                   {cmd.title}
@@ -222,9 +233,27 @@ export function KeybindingsDialog({
                         .join(" / ")}
                     </span>
                   )}
+                  {eff?.source === "user" && defaults.length > 0 && (
+                    <span className="kb-default">
+                      默认 {defaults.map((b) => displayCombo(b.key)).join(" / ")}
+                    </span>
+                  )}
                   {conflictWith.length > 0 && (
-                    <span className="kb-conflict" title="与其它命令使用相同快捷键">
-                      与「{conflictWith[0]}」冲突
+                    <span
+                      className="kb-conflict"
+                      title={`与 ${conflictWith.map((item) => item.title).join("、")} 使用相同快捷键`}
+                    >
+                      <span>
+                        与「{conflictWith.map((item) => item.title).join("」「")}」冲突
+                      </span>
+                      <button
+                        type="button"
+                        className="kb-replace"
+                        title="移除冲突命令的自定义键位，让当前命令使用该快捷键"
+                        onClick={() => replaceConflicts(conflictWith.map((item) => item.id))}
+                      >
+                        一键替换
+                      </button>
                     </span>
                   )}
                 </span>

@@ -7,6 +7,21 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import * as api from "../api";
 import { parseOsc7, resolveCdTarget } from "../cwd";
+import { resolveTerminalFontFamily } from "../settings";
+import { subscribeSession } from "../sessionBus";
+import { IconArrowDown, IconArrowUp, IconClose } from "./Icon";
+import { Menu } from "./Menu";
+import { Modal } from "./Modal";
+
+const PASTE_SKIP_KEY = "ferrossh.pasteConfirmSkip";
+
+function isPasteConfirmSkipped(): boolean {
+  try {
+    return window.localStorage.getItem(PASTE_SKIP_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 interface Props {
   sessionId: string;
@@ -26,6 +41,10 @@ interface Props {
   terminalTheme: ITheme;
   /** 终端字体大小（px） */
   fontSize: number;
+  /** 终端字体族（空串使用内置默认字体链） */
+  fontFamily: string;
+  /** 终端行高（1.0–1.8） */
+  lineHeight: number;
   /** 字体缩放（+1 / -1）与重置 */
   onFontZoom: (delta: number) => void;
   onFontReset: () => void;
@@ -35,6 +54,10 @@ interface Props {
   onCwd?: (path: string) => void;
   onActivate: (sessionId: string) => void;
   onClosed: (sessionId: string, reason: string) => void;
+  /** 连接断开后点击横幅「重新连接」（由 App 打开带原参数的连接弹窗并替换本标签） */
+  onReconnect?: () => void;
+  /** 分屏时的 flex-grow 比例（左侧 / 右侧按拖动分隔条的结果分配空间） */
+  splitGrow?: number;
 }
 
 /**
@@ -58,12 +81,16 @@ export function TerminalPane({
   cwd,
   terminalTheme,
   fontSize,
+  fontFamily,
+  lineHeight,
   onFontZoom,
   onFontReset,
   onShellReady,
   onCwd,
   onActivate,
   onClosed,
+  onReconnect,
+  splitGrow,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -73,6 +100,8 @@ export function TerminalPane({
 
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;
+  const onReconnectRef = useRef(onReconnect);
+  onReconnectRef.current = onReconnect;
   const onActivateRef = useRef(onActivate);
   onActivateRef.current = onActivate;
   const focusedRef = useRef(focused);
@@ -94,6 +123,11 @@ export function TerminalPane({
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [hasSelection, setHasSelection] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  /** 连接断开原因；非 null 时在面板顶部显示断线横幅与「重新连接」 */
+  const [closedReason, setClosedReason] = useState<string | null>(null);
+  /** 待确认的多行粘贴内容（U21：防止误粘贴直接执行危险命令） */
+  const [pendingPaste, setPendingPaste] = useState<string | null>(null);
+  const [pasteSkip, setPasteSkip] = useState(false);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -102,10 +136,9 @@ export function TerminalPane({
     const term = new Terminal({
       cursorBlink: true,
       fontSize,
-      lineHeight: 1.2,
+      lineHeight,
       scrollback: 8000,
-      fontFamily:
-        '"Cascadia Mono", "JetBrains Mono", Consolas, "Microsoft YaHei Mono", monospace',
+      fontFamily: resolveTerminalFontFamily(fontFamily),
       theme: terminalTheme,
     });
 
@@ -174,47 +207,34 @@ export function TerminalPane({
     };
 
     let disposed = false;
-    let unlistenData: (() => void) | undefined;
-    let unlistenClosed: (() => void) | undefined;
-    let unlistenCwd: (() => void) | undefined;
+    let unsubscribe: (() => void) | undefined;
 
     void (async () => {
-      const un1 = await api.onSessionData((ev) => {
-        if (ev.sessionId === sessionId) {
+      // 全应用共用一份 Tauri 事件监听，这里只按 sessionId 订阅本会话的事件
+      const unsub = await subscribeSession(sessionId, {
+        data: (ev) => {
           term.write(api.base64ToBytes(ev.dataBase64));
-        }
+        },
+        closed: (ev) => {
+          term.write(
+            `\r\n\x1b[33m[连接已关闭${ev.reason ? "：" + ev.reason : ""}]\x1b[0m\r\n`,
+          );
+          setClosedReason(ev.reason || "");
+          onClosedRef.current(sessionId, ev.reason);
+        },
+        // 远端 shell 目录监视器（Linux /proc、macOS lsof）：真实 cwd，覆盖 pushd / Tab 补全等
+        cwd: (ev) => {
+          if (!ev.path) return;
+          if (cwdRef.current === ev.path) return;
+          cwdRef.current = ev.path;
+          onCwdRef.current?.(ev.path);
+        },
       });
       if (disposed) {
-        un1();
+        unsub();
         return;
       }
-      unlistenData = un1;
-
-      const un2 = await api.onSessionClosed((ev) => {
-        if (ev.sessionId !== sessionId) return;
-        term.write(
-          `\r\n\x1b[33m[连接已关闭${ev.reason ? "：" + ev.reason : ""}]\x1b[0m\r\n`,
-        );
-        onClosedRef.current(sessionId, ev.reason);
-      });
-      if (disposed) {
-        un2();
-        return;
-      }
-      unlistenClosed = un2;
-
-      // 远端 shell 目录监视器（Linux /proc、macOS lsof）：真实 cwd，覆盖 pushd / Tab 补全等
-      const un3 = await api.onSessionCwd((ev) => {
-        if (ev.sessionId !== sessionId || !ev.path) return;
-        if (cwdRef.current === ev.path) return;
-        cwdRef.current = ev.path;
-        onCwdRef.current?.(ev.path);
-      });
-      if (disposed) {
-        un3();
-        return;
-      }
-      unlistenCwd = un3;
+      unsubscribe = unsub;
 
       await api.startShell(sessionId, term.cols, term.rows);
       if (!disposed) {
@@ -267,9 +287,7 @@ export function TerminalPane({
       osc7Sub.dispose();
       resizeSub.dispose();
       selSub.dispose();
-      unlistenData?.();
-      unlistenClosed?.();
-      unlistenCwd?.();
+      unsubscribe?.();
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
@@ -295,6 +313,33 @@ export function TerminalPane({
     }
   }, [fontSize]);
 
+  // 字体族 / 行高变化时更新并重新适配行列（设置中即时生效）
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const resolved = resolveTerminalFontFamily(fontFamily);
+    const changed = term.options.fontFamily !== resolved || term.options.lineHeight !== lineHeight;
+    if (!changed) return;
+    term.options.fontFamily = resolved;
+    term.options.lineHeight = lineHeight;
+    try {
+      fitRef.current?.fit();
+    } catch {
+      /* ignore */
+    }
+  }, [fontFamily, lineHeight]);
+
+  // 写入剪贴板文本：多行内容先弹出确认（可在弹窗中勾选「不再提示」）
+  const pasteText = useCallback((text: string) => {
+    if (!text) return;
+    if (/[\r\n]/.test(text) && !isPasteConfirmSkipped()) {
+      setPasteSkip(false);
+      setPendingPaste(text);
+      return;
+    }
+    termRef.current?.paste(text);
+  }, []);
+
   // 全局快捷键 / 命令面板触发的复制、粘贴、查找（只作用于当前聚焦的终端）
   useEffect(() => {
     const copySelection = async () => {
@@ -309,11 +354,9 @@ export function TerminalPane({
       }
     };
     const pasteClipboard = async () => {
-      const term = termRef.current;
-      if (!term) return;
       try {
         const text = await navigator.clipboard.readText();
-        if (text) term.paste(text);
+        if (text) pasteText(text);
       } catch {
         /* ignore */
       }
@@ -415,19 +458,34 @@ export function TerminalPane({
   };
 
   const pasteClipboard = () => {
-    const term = termRef.current;
-    if (!term) return;
     void navigator.clipboard
       .readText()
       .then((text) => {
-        if (text) term.paste(text);
+        if (text) pasteText(text);
       })
       .catch(() => {});
+  };
+
+  const confirmPaste = () => {
+    const text = pendingPaste;
+    setPendingPaste(null);
+    if (pasteSkip) {
+      try {
+        window.localStorage.setItem(PASTE_SKIP_KEY, "1");
+      } catch {
+        /* ignore */
+      }
+    }
+    if (text) {
+      termRef.current?.paste(text);
+      termRef.current?.focus();
+    }
   };
 
   return (
     <div
       className={`terminal-pane ${visible ? "active" : "hidden"} ${focused ? "focused" : ""}`}
+      style={splitGrow !== undefined ? { flexGrow: splitGrow } : undefined}
       onMouseDown={() => onActivateRef.current(sessionId)}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -441,6 +499,25 @@ export function TerminalPane({
     >
       {title && <div className="pane-header">{title}</div>}
       <div className="terminal-host" ref={containerRef} />
+
+      {closedReason !== null && (
+        <div
+          className="term-disconnected"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="term-disconnected-text" title={closedReason || undefined}>
+            连接已断开{closedReason ? `：${closedReason}` : ""}
+          </span>
+          <button
+            type="button"
+            className="btn-primary small"
+            onClick={() => onReconnectRef.current?.()}
+          >
+            重新连接
+          </button>
+        </div>
+      )}
 
       {searchOpen && (
         <div className="term-search" onMouseDown={(e) => e.stopPropagation()}>
@@ -480,27 +557,27 @@ export function TerminalPane({
             title="上一个（Shift+Enter）"
             onClick={() => find(query, true, caseSensitive, false)}
           >
-            ↑
+            <IconArrowUp size={12} />
           </button>
           <button
             className="term-search-btn"
             title="下一个（Enter）"
             onClick={() => find(query, false, caseSensitive, false)}
           >
-            ↓
+            <IconArrowDown size={12} />
           </button>
           <button className="term-search-btn" title="关闭（Esc）" onClick={closeSearch}>
-            ×
+            <IconClose size={12} />
           </button>
         </div>
       )}
 
       {menu && (
-        <div
+        <Menu
           className="term-menu"
+          label="终端操作"
           style={{ left: menu.x, top: menu.y }}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
+          onClose={() => setMenu(null)}
         >
           <button
             type="button"
@@ -589,8 +666,46 @@ export function TerminalPane({
           >
             重置字体<span className="menu-key">Ctrl+0</span>
           </button>
-        </div>
+        </Menu>
       )}
+
+      {pendingPaste !== null && (() => {
+        const lines = pendingPaste.split(/\r?\n/);
+        const preview = lines
+          .slice(0, 8)
+          .map((line) => (line.length > 120 ? `${line.slice(0, 120)}…` : line))
+          .join("\n");
+        return (
+          <Modal className="paste-modal" onClose={() => setPendingPaste(null)}>
+            <h2>粘贴多行内容？</h2>
+            <p className="modal-text">
+              剪贴板内容共 {lines.length} 行，粘贴后会直接发送到当前会话，可能被远端 shell 立即执行。
+            </p>
+            <pre className="paste-preview">{preview}</pre>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={pasteSkip}
+                onChange={(event) => setPasteSkip(event.target.checked)}
+              />
+              <span>以后不再提示多行粘贴</span>
+            </label>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-ghost"
+                autoFocus
+                onClick={() => setPendingPaste(null)}
+              >
+                取消
+              </button>
+              <button type="button" className="btn-primary" onClick={confirmPaste}>
+                粘贴
+              </button>
+            </div>
+          </Modal>
+        );
+      })()}
     </div>
   );
 }

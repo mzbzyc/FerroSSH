@@ -303,6 +303,28 @@ async fn tofu_flow_accepts_known_host_and_rejects_mismatch() {
         "期望 HostKeyMismatch，实际为 {err:?}"
     );
 
+    // 5. 即使调用方在指纹不一致时误传 TrustAndRecord，也必须拒绝且不覆盖已有记录
+    let err = SshSession::connect(&opts(
+        port,
+        "secret",
+        HostKeyPolicy::TrustAndRecord(bad.clone()),
+    ))
+    .await
+    .err()
+    .expect("指纹不一致时 TrustAndRecord 也必须返回 HostKeyMismatch");
+    assert!(
+        matches!(err, SshError::HostKeyMismatch { ref expected, .. } if expected == "SHA256:WRONG"),
+        "期望 HostKeyMismatch，实际为 {err:?}"
+    );
+    assert_eq!(
+        bad.check("127.0.0.1", port, &fingerprint),
+        HostKeyStatus::Mismatch {
+            expected: "SHA256:WRONG".to_string(),
+            actual: fingerprint.clone(),
+        },
+        "已有记录不得被覆盖"
+    );
+
     let _ = std::fs::remove_file(&path);
 }
 

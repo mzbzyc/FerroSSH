@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import * as api from "../api";
 import type { ForwardInfo, ForwardKind } from "../types";
+import { Modal } from "./Modal";
 
 interface Props {
   sessionId: string;
@@ -104,8 +105,7 @@ export function ForwardDialog({ sessionId, sessionTitle, onClose }: Props) {
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+    <Modal onClose={onClose} className="wide" busy={busy}>
         <h2>端口转发 · {sessionTitle}</h2>
 
         <div className="fwd-tabs">
@@ -209,7 +209,6 @@ export function ForwardDialog({ sessionId, sessionTitle, onClose }: Props) {
             </div>
           ))}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

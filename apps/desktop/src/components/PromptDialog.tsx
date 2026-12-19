@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Modal } from "./Modal";
 
 interface Props {
   title: string;
@@ -36,8 +37,7 @@ export function PromptDialog({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <form className="modal prompt-modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+    <Modal onClose={onClose} className="prompt-modal" onSubmit={submit}>
         <h2>{title}</h2>
         {label && <label className="prompt-label">{label}</label>}
         <input
@@ -46,12 +46,6 @@ export function PromptDialog({
           value={value}
           placeholder={placeholder}
           onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              onClose();
-            }
-          }}
         />
         <div className="modal-actions">
           <button type="button" className="btn-ghost" onClick={onClose}>
@@ -61,7 +55,6 @@ export function PromptDialog({
             {confirmText}
           </button>
         </div>
-      </form>
-    </div>
+    </Modal>
   );
 }

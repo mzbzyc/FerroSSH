@@ -16,6 +16,8 @@ export type TerminalScheme =
   | "monokai";
 /** 双击文件时的下载方式：每次询问另存为 / 直接下载到目录 */
 export type DownloadMode = "ask" | "dir";
+/** 上传 / 下载遇到同名文件时的处理方式 */
+export type SftpConflictPolicy = "ask" | "overwrite" | "skip" | "rename";
 
 export interface Settings {
   theme: ThemeMode;
@@ -24,6 +26,10 @@ export interface Settings {
   terminalScheme: TerminalScheme;
   /** 终端字体大小（8–32） */
   terminalFontSize: number;
+  /** 终端字体族；空串表示使用内置默认等宽字体链 */
+  terminalFontFamily: string;
+  /** 终端行高（1.0–1.8） */
+  terminalLineHeight: number;
   downloadMode: DownloadMode;
   /** 固定下载目录；空串表示使用系统下载目录 */
   downloadDir: string;
@@ -31,6 +37,10 @@ export interface Settings {
   sftpShowHidden: boolean;
   /** SFTP 是否启用本地 / 远端双栏 */
   sftpDualPane: boolean;
+  /** SFTP 传输遇到同名文件时的处理方式 */
+  sftpConflictPolicy: SftpConflictPolicy;
+  /** SFTP 传输限速（KB/s）；0 表示不限速 */
+  sftpRateLimitKB: number;
   /** 左侧会话栏宽度（px） */
   sidebarWidth: number;
 }
@@ -40,20 +50,58 @@ export const DEFAULT_SETTINGS: Settings = {
   customTheme: "",
   terminalScheme: "auto",
   terminalFontSize: 14,
+  terminalFontFamily: "",
+  terminalLineHeight: 1.2,
   downloadMode: "ask",
   downloadDir: "",
   sftpShowHidden: false,
   sftpDualPane: false,
+  sftpConflictPolicy: "ask",
+  sftpRateLimitKB: 0,
   sidebarWidth: 280,
 };
 
 export const MIN_FONT_SIZE = 8;
 export const MAX_FONT_SIZE = 32;
+export const MIN_LINE_HEIGHT = 1;
+export const MAX_LINE_HEIGHT = 1.8;
+export const DEFAULT_TERMINAL_FONT_FAMILY =
+  '"Cascadia Mono", "JetBrains Mono", Consolas, "Microsoft YaHei Mono", monospace';
+
+/** 设置中可选的终端等宽字体候选（值为空串表示内置默认字体链） */
+export const TERMINAL_FONT_OPTIONS: { label: string; value: string }[] = [
+  { label: "默认（跟随主题）", value: "" },
+  { label: "Cascadia Mono", value: "Cascadia Mono" },
+  { label: "Cascadia Code", value: "Cascadia Code" },
+  { label: "Consolas", value: "Consolas" },
+  { label: "JetBrains Mono", value: "JetBrains Mono" },
+  { label: "Fira Code", value: "Fira Code" },
+  { label: "Sarasa Mono SC", value: "Sarasa Mono SC" },
+  { label: "Menlo", value: "Menlo" },
+  { label: "DejaVu Sans Mono", value: "DejaVu Sans Mono" },
+];
+
+/** 把设置里的字体族解析为可直接用于 xterm 的 font-family（空串回退内置链，含逗号视为完整列表） */
+export function resolveTerminalFontFamily(value: string): string {
+  const family = value.trim();
+  if (!family) return DEFAULT_TERMINAL_FONT_FAMILY;
+  return family.includes(",") ? family : `${family}, ${DEFAULT_TERMINAL_FONT_FAMILY}`;
+}
 export const MIN_SIDEBAR_WIDTH = 180;
 export const MAX_SIDEBAR_WIDTH = 520;
 export const DEFAULT_SIDEBAR_WIDTH = 280;
+/** SFTP 限速范围（KB/s），0 表示不限速 */
+export const MAX_RATE_LIMIT_KB = 102400;
 
 const THEME_MODES: ThemeMode[] = ["dark", "light", "system"];
+const SFTP_CONFLICT_POLICIES: SftpConflictPolicy[] = ["ask", "overwrite", "skip", "rename"];
+
+export const SFTP_CONFLICT_OPTIONS: { id: SftpConflictPolicy; label: string }[] = [
+  { id: "ask", label: "每次询问" },
+  { id: "overwrite", label: "覆盖" },
+  { id: "skip", label: "跳过" },
+  { id: "rename", label: "重命名" },
+];
 const TERMINAL_SCHEMES: TerminalScheme[] = [
   "auto",
   "midnight",
@@ -67,8 +115,12 @@ const TERMINAL_SCHEMES: TerminalScheme[] = [
 /** 把 settings.json 里的任意 JSON 归一化为合法的 Settings（未知字段忽略，非法值回退默认） */
 export function normalizeSettings(raw: unknown): Settings {
   const parsed = (raw && typeof raw === "object" ? raw : {}) as Partial<Settings>;
-  const fontSize = Number(parsed.terminalFontSize);
-  const sidebarWidth = Number(parsed.sidebarWidth);
+  const fontSize =
+    typeof parsed.terminalFontSize === "number" ? parsed.terminalFontSize : Number.NaN;
+  const sidebarWidth =
+    typeof parsed.sidebarWidth === "number" ? parsed.sidebarWidth : Number.NaN;
+  const rateLimitKB =
+    typeof parsed.sftpRateLimitKB === "number" ? parsed.sftpRateLimitKB : Number.NaN;
   return {
     theme: THEME_MODES.includes(parsed.theme as ThemeMode)
       ? (parsed.theme as ThemeMode)
@@ -80,10 +132,24 @@ export function normalizeSettings(raw: unknown): Settings {
     terminalFontSize: Number.isFinite(fontSize)
       ? Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(fontSize)))
       : DEFAULT_SETTINGS.terminalFontSize,
+    terminalFontFamily:
+      typeof parsed.terminalFontFamily === "string" ? parsed.terminalFontFamily.trim() : "",
+    terminalLineHeight:
+      typeof parsed.terminalLineHeight === "number" && Number.isFinite(parsed.terminalLineHeight)
+        ? Math.min(MAX_LINE_HEIGHT, Math.max(MIN_LINE_HEIGHT, parsed.terminalLineHeight))
+        : DEFAULT_SETTINGS.terminalLineHeight,
     downloadMode: parsed.downloadMode === "dir" ? "dir" : "ask",
     downloadDir: typeof parsed.downloadDir === "string" ? parsed.downloadDir : "",
     sftpShowHidden: parsed.sftpShowHidden === true,
     sftpDualPane: parsed.sftpDualPane === true,
+    sftpConflictPolicy: SFTP_CONFLICT_POLICIES.includes(
+      parsed.sftpConflictPolicy as SftpConflictPolicy,
+    )
+      ? (parsed.sftpConflictPolicy as SftpConflictPolicy)
+      : DEFAULT_SETTINGS.sftpConflictPolicy,
+    sftpRateLimitKB: Number.isFinite(rateLimitKB)
+      ? Math.min(MAX_RATE_LIMIT_KB, Math.max(0, Math.round(rateLimitKB)))
+      : DEFAULT_SETTINGS.sftpRateLimitKB,
     sidebarWidth: Number.isFinite(sidebarWidth)
       ? Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(sidebarWidth)))
       : DEFAULT_SETTINGS.sidebarWidth,
